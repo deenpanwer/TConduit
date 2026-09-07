@@ -85,3 +85,7 @@ scripts/generate-appsumo-codes.mjs
 supabase-setup.sql
 supabase-delivery-upgrade.sql
 *.sql
+
+# Credentials and Keys
+credentials/
+*.json.secret
