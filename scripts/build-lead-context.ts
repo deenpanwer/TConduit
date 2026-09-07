@@ -44,6 +44,9 @@ const TARGET_TABLE = cliArgs['table'] || CONFIG.TABLE_NAME;
 const BATCH_SIZE = parseInt(cliArgs['batch'] || String(CONFIG.BATCH_SIZE), 10);
 const TEST_DOMAIN = cliArgs['test-domain'];
 const SPECIFIC_LEAD_ID = cliArgs['lead-id'];
+const PRIORITY_INDUSTRIES = cliArgs['industry'] 
+  ? cliArgs['industry'].split(',').map(s => s.trim()) 
+  : ['Business Services', 'Financial Services'];
 
 // --- LOGGING HELPERS ---
 const log = (msg: string) => console.log(`[${new Date().toISOString()}] [INFO] ${msg}`);
@@ -849,13 +852,38 @@ async function main() {
     fetchError = res.error;
   } else {
     log(`Fetching up to ${BATCH_SIZE} pending leads from table "${TARGET_TABLE}"...`);
-    const res = await supabase
+    log(`🎯 Prioritizing Target Industries: [${PRIORITY_INDUSTRIES.join(', ')}]`);
+
+    // 1. First priority: Target "Business Services" and "Financial Services"
+    const prioRes = await supabase
       .from(TARGET_TABLE)
       .select('*')
+      .in('Industry', PRIORITY_INDUSTRIES)
       .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
+      .order('id', { ascending: true })
       .limit(BATCH_SIZE);
-    leads = res.data;
-    fetchError = res.error;
+
+    if (prioRes.error) {
+      logWarn(`Priority query encountered error: ${prioRes.error.message}`);
+    }
+
+    leads = prioRes.data || [];
+
+    if (leads.length > 0) {
+      log(`🎯 Found ${leads.length} high-priority lead(s) in [${PRIORITY_INDUSTRIES.join(', ')}].`);
+    } else {
+      // 2. Fallback: If all Business & Financial Services leads are complete, pull from all other industries
+      log(`✨ All leads in [${PRIORITY_INDUSTRIES.join(', ')}] are completed! Moving on to general pending leads across remaining industries...`);
+      const generalRes = await supabase
+        .from(TARGET_TABLE)
+        .select('*')
+        .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
+        .order('id', { ascending: true })
+        .limit(BATCH_SIZE);
+
+      leads = generalRes.data || [];
+      fetchError = generalRes.error;
+    }
   }
 
   if (fetchError) {
@@ -868,16 +896,17 @@ async function main() {
     process.exit(0);
   }
 
-  log(`Found ${leads.length} lead(s) ready for context harvesting.`);
+  log(`Ready to harvest context for ${leads.length} lead(s).`);
 
   // Helper to process a single lead
   async function processLead(lead: any, index: number, total: number) {
     const leadId = lead.id || lead.idx;
     const company = lead['Company Name'] || lead.company || lead.company_name || 'Unknown Company';
+    const industry = lead['Industry'] || lead.industry || 'Unknown Industry';
     const webAddress = lead['Web Address'] || lead.domain || lead.website || lead.website_url || '';
     const contactName = `${lead['First Name'] || ''} ${lead['Last Name'] || ''}`.trim();
 
-    log(`[${index + 1}/${total}] Processing Lead ID: ${leadId} (${company})`);
+    log(`[${index + 1}/${total}] Processing Lead ID: ${leadId} (${company}) | Industry: ${industry}`);
 
     try {
       // 1. RDAP Domain Age Lookup

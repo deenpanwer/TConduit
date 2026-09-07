@@ -1,3 +1,5 @@
+export const SDR_TARGET_INDUSTRIES = ["Business Services", "Financial Services"];
+
 export interface SDRUser {
   id: string;
   name: string;
@@ -64,6 +66,7 @@ export interface SDREmailMessage {
   from_email: string;
   subject: string;
   body: string;
+  html?: string;
   sent_at: string;
   status: string;
 }
@@ -161,4 +164,12 @@ export interface SDRSentSMS {
   body: string;
   sent_at: string;
   status: string;
+}
+
+export interface SDRChatMessage {
+  id: string;
+  direction: "inbound" | "outbound";
+  body: string;
+  created_at: string;
+  delivery_status?: string;
 }

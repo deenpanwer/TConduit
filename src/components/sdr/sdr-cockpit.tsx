@@ -214,8 +214,8 @@ export function SDRCockpit() {
       .catch(() => {});
   };
 
-  // Concurrency Claiming: Fetch next 50 unassigned leads for this SDR
-  const handleClaimNext50 = async () => {
+  // Fetch next batch of unassigned leads for this SDR
+  const handleClaimMoreLeads = async () => {
     if (!currentUser?.id) return;
 
     setIsClaiming(true);
@@ -227,26 +227,37 @@ export function SDRCockpit() {
         setPoolLeads((prev) => {
           const existingIds = new Set(prev.map((p) => p.id));
           const additions = newlyClaimed.filter((n) => !existingIds.has(n.id));
-          return [...prev, ...additions];
+          const updated = [...prev, ...additions];
+          setStatusNotice(`Added ${additions.length} more leads! (Total: ${updated.length})`);
+          setTimeout(() => setStatusNotice(null), 3500);
+          return updated;
         });
-        setStatusNotice(`Successfully claimed ${newlyClaimed.length} fresh leads!`);
-        setTimeout(() => setStatusNotice(null), 3000);
       } else {
         setStatusNotice("No more unassigned leads available in the pool right now.");
         setTimeout(() => setStatusNotice(null), 3500);
       }
     } catch (err: any) {
-      setStatusNotice(err?.message || "Failed to claim next leads.");
+      setStatusNotice(err?.message || "Failed to add more leads.");
     } finally {
       setIsClaiming(false);
     }
   };
 
-  // Smooth State Transitions: When a call is completed, update reactive state without full reload
+  // Smooth State Transitions: When a call is completed, move lead from pool to follow-ups
   const handleLeadUpdated = (updatedLead: SDRLead) => {
-    setPoolLeads((prev) =>
-      prev.map((lead) => (lead.id === updatedLead.id ? updatedLead : lead))
-    );
+    // If lead has a followup scheduled or status changed from assigned/new, remove from pool
+    if (
+      updatedLead.next_followup_at ||
+      (updatedLead.call_status &&
+        updatedLead.call_status !== "assigned" &&
+        updatedLead.call_status !== "new")
+    ) {
+      setPoolLeads((prev) => prev.filter((lead) => lead.id !== updatedLead.id));
+    } else {
+      setPoolLeads((prev) =>
+        prev.map((lead) => (lead.id === updatedLead.id ? updatedLead : lead))
+      );
+    }
 
     if (updatedLead.next_followup_at) {
       setFollowUpLeads((prev) => {
@@ -280,6 +291,17 @@ export function SDRCockpit() {
       }
     });
   }, [callLogs]);
+
+  // Track progress towards 200 unique lead dials target per day
+  const uniqueTodayDials = useMemo(() => {
+    const dialed = new Set<string>();
+    todayCalls.forEach((call) => {
+      const cleanPhone = call.phone?.replace(/[^\d]/g, "");
+      const key = call.lead_id || cleanPhone || call.contact_name;
+      if (key) dialed.add(key);
+    });
+    return dialed.size;
+  }, [todayCalls]);
 
   const displayedCalls = callFilter === "today" ? todayCalls : callLogs;
 
@@ -415,57 +437,21 @@ export function SDRCockpit() {
   if (!currentUser) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center bg-neutral-50 text-neutral-900 p-4 font-sans antialiased">
-        <div className="w-full max-w-md bg-white border border-neutral-200 rounded-2xl shadow-xs p-8 space-y-6">
+        <div className="w-full max-w-sm bg-white border border-neutral-200 rounded-2xl shadow-xs p-7 space-y-5">
           {/* Header & Brand */}
-          <div className="text-center space-y-2">
+          <div className="text-center space-y-1.5">
             <img
               src="/logo.png"
               alt="Trac Logo"
-              className="w-12 h-12 rounded-xl object-contain mx-auto mb-3 shadow-xs"
+              className="w-10 h-10 rounded-xl object-contain mx-auto mb-2 shadow-xs"
             />
-            <h1 className="text-xl font-bold tracking-tight text-neutral-950">
-              Outbound SDR Cockpit
+            <h1 className="text-lg font-bold tracking-tight text-neutral-950">
+              Sign In
             </h1>
-            <p className="text-xs text-neutral-500 leading-relaxed">
-              Sign in with your assigned sales representative credentials to access your personal lead pool.
+            <p className="text-xs text-neutral-500">
+              Enter your credentials to access your lead pool.
             </p>
           </div>
-
-          {/* Quick profile selector if SDRs are already registered */}
-          {availableSDRs.length > 0 && (
-            <div className="space-y-2">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-                Registered Sales Reps
-              </label>
-              <div className="grid grid-cols-1 gap-1.5 max-h-36 overflow-y-auto">
-                {availableSDRs.map((sdr) => {
-                  const isSelected =
-                    authEmail.toLowerCase() === (sdr.email || sdr.workspace_email || "").toLowerCase();
-                  return (
-                    <button
-                      key={sdr.id}
-                      type="button"
-                      onClick={() => setAuthEmail(sdr.email || sdr.workspace_email || "")}
-                      className={`p-2.5 text-left border rounded-xl text-xs transition-all flex items-center justify-between cursor-pointer ${
-                        isSelected
-                          ? "border-neutral-900 bg-neutral-900 text-white"
-                          : "border-neutral-200 hover:border-neutral-300 bg-neutral-50/60 hover:bg-white text-neutral-800"
-                      }`}
-                    >
-                      <span className="font-semibold">{sdr.name}</span>
-                      <span
-                        className={`text-[11px] font-mono ${
-                          isSelected ? "text-neutral-300" : "text-neutral-500"
-                        }`}
-                      >
-                        {sdr.email}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {authError && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
@@ -474,18 +460,18 @@ export function SDRCockpit() {
           )}
 
           {/* Login Form */}
-          <form onSubmit={handleLoginSubmit} className="space-y-4">
+          <form onSubmit={handleLoginSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                SDR Login Email
+                Email
               </label>
               <input
                 type="email"
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="sdr@yourworkspace.com"
+                placeholder="you@domain.com"
                 required
-                className="w-full px-3.5 py-2.5 text-xs border border-neutral-200 rounded-xl focus:outline-none focus:border-neutral-400 bg-white text-neutral-900 font-mono"
+                className="w-full px-3.5 py-2 text-xs border border-neutral-200 rounded-xl focus:outline-none focus:border-neutral-400 bg-white text-neutral-900 font-mono"
               />
             </div>
 
@@ -500,7 +486,7 @@ export function SDRCockpit() {
                   onChange={(e) => setAuthPassword(e.target.value)}
                   placeholder="••••••••"
                   required
-                  className="w-full pl-3.5 pr-10 py-2.5 text-xs border border-neutral-200 rounded-xl focus:outline-none focus:border-neutral-400 bg-white text-neutral-900"
+                  className="w-full pl-3.5 pr-10 py-2 text-xs border border-neutral-200 rounded-xl focus:outline-none focus:border-neutral-400 bg-white text-neutral-900"
                 />
                 <button
                   type="button"
@@ -527,7 +513,7 @@ export function SDRCockpit() {
               ) : (
                 <Lock className="w-3.5 h-3.5" />
               )}
-              <span>{isLoggingIn ? "Verifying Credentials..." : "Sign In to Cockpit"}</span>
+              <span>{isLoggingIn ? "Signing In..." : "Sign In"}</span>
             </button>
           </form>
         </div>
@@ -655,16 +641,16 @@ export function SDRCockpit() {
 
         {/* Right Search, Actions & SDR Account */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Claim Next 50 Leads (Lead Pool only) */}
+          {/* Fetch More Leads (Lead Pool only) */}
           {activeTab === "pool" && (
             <button
-              onClick={handleClaimNext50}
+              onClick={handleClaimMoreLeads}
               disabled={isClaiming || isLoading}
-              title="Claim 50 fresh unassigned leads from database"
+              title="Add more unassigned leads to your pool"
               className="h-8 inline-flex items-center gap-1.5 px-3 bg-neutral-900 hover:bg-black text-white text-xs font-semibold rounded-lg shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
             >
               <PlusCircle className={`w-3.5 h-3.5 ${isClaiming ? "animate-spin" : ""}`} />
-              <span>{isClaiming ? "Claiming..." : "Claim 50"}</span>
+              <span>{isClaiming ? "Adding..." : "More Leads"}</span>
             </button>
           )}
 
@@ -740,6 +726,25 @@ export function SDRCockpit() {
                 </div>
               </>
             )}
+          </div>
+
+          {/* Daily 200 Unique Dials Target Tracker */}
+          <div
+            className="hidden sm:flex items-center gap-2 px-2.5 h-8 border border-neutral-200 bg-white rounded-lg text-xs shrink-0 select-none shadow-2xs"
+            title="Daily Calling Target: 200 Unique Lead Dials"
+          >
+            <PhoneCall className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <div className="flex items-center gap-1 font-mono">
+              <span className="font-bold text-neutral-900">{uniqueTodayDials}</span>
+              <span className="text-neutral-400">/</span>
+              <span className="text-neutral-500">200 dials</span>
+            </div>
+            <div className="w-14 bg-neutral-100 rounded-full h-1.5 overflow-hidden">
+              <div
+                className="bg-emerald-500 h-full rounded-full transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.round((uniqueTodayDials / 200) * 100))}%` }}
+              />
+            </div>
           </div>
 
           {/* Search Bar */}
@@ -832,15 +837,9 @@ export function SDRCockpit() {
                   <PhoneCall className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-neutral-950 flex items-center gap-2">
-                    Outbound Call Activity
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      CloudTalk Pre-fill
-                    </span>
+                  <h2 className="text-base font-bold text-neutral-950">
+                    Call Activity
                   </h2>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Real-time logs of every outbound conversation and dial attempt saved in Firestore.
-                  </p>
                 </div>
               </div>
 
@@ -875,11 +874,17 @@ export function SDRCockpit() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div className="bg-white border border-neutral-200/80 rounded-xl p-4 shadow-2xs flex items-center justify-between">
                 <div>
-                  <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-                    Calls Today
-                  </span>
-                  <div className="text-2xl font-bold text-neutral-900 mt-1 font-mono">
-                    {todayCalls.length}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
+                      Today's Dials
+                    </span>
+                    <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                      Goal: 200
+                    </span>
+                  </div>
+                  <div className="text-2xl font-bold text-neutral-900 mt-1 font-mono flex items-baseline gap-1.5">
+                    <span>{uniqueTodayDials}</span>
+                    <span className="text-xs text-neutral-400 font-normal">/ 200 unique</span>
                   </div>
                 </div>
                 <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -1048,15 +1053,9 @@ export function SDRCockpit() {
                   <Mail className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-neutral-950 flex items-center gap-2">
-                    Sent Outbound Emails
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                      Google Workspace
-                    </span>
+                  <h2 className="text-base font-bold text-neutral-950">
+                    Emails
                   </h2>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Sent directly from <strong className="text-neutral-800 font-mono">{currentUser.workspace_email || currentUser.email}</strong> via Gmail REST API.
-                  </p>
                 </div>
               </div>
 
@@ -1207,33 +1206,19 @@ export function SDRCockpit() {
                   <Video className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-neutral-950 flex items-center gap-2">
-                    Customer Demos (Google Meet)
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-800 border border-violet-200">
-                      Host: Kaayf Khan
-                    </span>
+                  <h2 className="text-base font-bold text-neutral-950">
+                    Scheduled Demos
                   </h2>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Automatic Google Calendar invites & Google Meet rooms with <strong className="text-neutral-800">kaayf@heytracai.com</strong> as meeting host.
-                  </p>
                 </div>
               </div>
 
               <button
                 onClick={() => setIsScheduleDemoOpen(true)}
-                className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-xl transition inline-flex items-center gap-2 cursor-pointer shadow-xs self-start md:self-auto"
+                className="px-4 py-2 bg-neutral-900 hover:bg-black text-white text-xs font-semibold rounded-xl transition inline-flex items-center gap-2 cursor-pointer shadow-xs self-start md:self-auto"
               >
                 <Video className="w-3.5 h-3.5" />
                 <span>+ Schedule Demo</span>
               </button>
-            </div>
-
-            {/* Host Banner */}
-            <div className="bg-violet-900/5 border border-violet-200/80 rounded-xl p-3.5 flex items-start gap-3">
-              <Sparkles className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
-              <div className="text-xs leading-relaxed text-violet-950">
-                <span className="font-semibold">Automated Closer Coordination:</span> When an SDR schedules a demo, a Google Calendar event is instantly booked under Kaayf Khan&apos;s calendar with an active Google Meet room. Invitations are dispatched to both the customer and the SDR.
-              </div>
             </div>
 
             {/* Metric Cards Row */}
@@ -1410,6 +1395,11 @@ export function SDRCockpit() {
         onOpenSMS={setSmsLead}
         onOpenEmail={setEmailLead}
         onCallCompleted={handleLeadUpdated}
+        onCallInitiated={() => {
+          if (currentUser?.id) {
+            getSDRCallLogs(currentUser.id).then((l) => setCallLogs(l || []));
+          }
+        }}
       />
 
       {/* Dedicated Outbound Email Modal for Assigned Leads */}

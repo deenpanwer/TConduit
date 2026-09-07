@@ -1,0 +1,93 @@
+{
+  "summary": {
+    "durationSeconds": "136.6",
+    "totalRequested": 1000,
+    "totalProcessed": 1000,
+    "totalCostUsd": "4.00",
+    "costPerMobileLeadUsd": "0.031"
+  },
+  "lineTypeDistribution": {
+    "mobile": {
+      "count": 127,
+      "percentage": "12.7%"
+    },
+    "landline": {
+      "count": 334,
+      "percentage": "33.4%"
+    },
+    "voip": {
+      "count": 486,
+      "percentage": "48.6%"
+    },
+    "tollFree": {
+      "count": 35,
+      "percentage": "3.5%"
+    },
+    "otherOrError": {
+      "count": 18,
+      "percentage": "1.8%"
+    }
+  },
+  "portability": {
+    "portedCount": 0,
+    "portedPercentage": "0.0%"
+  },
+  "industryAverages": {
+    "Business Services": {
+      "total": 767,
+      "mobile": 103,
+      "landline": 245,
+      "voip": 377,
+      "other": 42
+    },
+    "Financial Services": {
+      "total": 233,
+      "mobile": 24,
+      "landline": 89,
+      "voip": 109,
+      "other": 11
+    }
+  },
+  "topCarriers": [
+    [
+      "LEVEL 3 COMMUNICATIONS, LLC - ",
+      113
+    ],
+    [
+      "Sinch Voice-NSR-10X-Port/1",
+      70
+    ],
+    [
+      "COMCAST IP PHONE, LLC",
+      38
+    ],
+    [
+      "Unknown Carrier",
+      35
+    ],
+    [
+      "BANDWIDTH.COM CLEC, LLC - CA",
+      32
+    ],
+    [
+      "ELECTRIC LIGHTWAVE, LLC DBA AL",
+      31
+    ],
+    [
+      "BANDWIDTH.COM CLEC, LLC - TX",
+      28
+    ],
+    [
+      "PACIFIC BELL",
+      28
+    ],
+    [
+      "ALLEGIANCE TELECOM, INC. - IL",
+      25
+    ],
+    [
+      "TELEPORT COMMUNICATIONS AMERIC",
+      25
+    ]
+  ]
+}

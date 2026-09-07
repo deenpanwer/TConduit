@@ -149,15 +149,9 @@ export function SDRScheduleMeetingModal({
               <Video className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-neutral-950 flex items-center gap-2">
-                Schedule Customer Demo
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200">
-                  Google Meet
-                </span>
+              <h2 className="text-sm font-bold text-neutral-950">
+                Schedule Demo
               </h2>
-              <p className="text-xs text-neutral-500 mt-0.5">
-                {lead ? `With ${lead.fullName} • ${lead.companyName}` : "Book a live Google Meet demo"}
-              </p>
             </div>
           </div>
           <button
@@ -250,19 +244,6 @@ export function SDRScheduleMeetingModal({
           ) : (
             /* Booking Form */
             <>
-              {/* Host Banner */}
-              <div className="bg-violet-50/70 border border-violet-200/80 rounded-xl p-3.5 flex items-start gap-3">
-                <Sparkles className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
-                <div className="text-xs leading-relaxed text-violet-950">
-                  <p className="font-bold">
-                    Host: Kaayf Khan <span className="font-normal text-violet-700 font-mono">(kaayf@heytracai.com)</span>
-                  </p>
-                  <p className="text-violet-800/90 mt-0.5">
-                    Kaayf is designated as the meeting host on Google Calendar with control of the Google Meet room.
-                  </p>
-                </div>
-              </div>
-
               {/* Prospect Details */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -356,32 +337,6 @@ export function SDRScheduleMeetingModal({
                 </div>
               </div>
 
-              {/* Attendees Preview */}
-              <div className="bg-neutral-50 border border-neutral-200/80 rounded-xl p-3.5 space-y-2">
-                <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-neutral-400" />
-                  <span>Automatic Calendar Attendees</span>
-                </span>
-                <div className="space-y-1 text-xs">
-                  <div className="flex items-center justify-between text-neutral-800">
-                    <span className="font-semibold truncate">{contactName || "Prospect"}</span>
-                    <span className="text-neutral-500 font-mono text-[11px] truncate">
-                      {attendeeEmail || "Enter email above"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-neutral-800">
-                    <span>Kaayf Khan (Closer/Host)</span>
-                    <span className="text-neutral-500 font-mono text-[11px]">kaayf@heytracai.com</span>
-                  </div>
-                  <div className="flex items-center justify-between text-neutral-800">
-                    <span>{sdrUser.name || "SDR"}</span>
-                    <span className="text-neutral-500 font-mono text-[11px]">
-                      {sdrUser.workspace_email || sdrUser.email}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
               {/* Agenda / Notes */}
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
@@ -415,12 +370,12 @@ export function SDRScheduleMeetingModal({
                   {isSubmitting ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Creating Meet & Invites...</span>
+                      <span>Scheduling Demo...</span>
                     </>
                   ) : (
                     <>
                       <Video className="w-3.5 h-3.5" />
-                      <span>Book & Send Invites</span>
+                      <span>Schedule Demo</span>
                     </>
                   )}
                 </button>

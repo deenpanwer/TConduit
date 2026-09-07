@@ -75,14 +75,11 @@ export function SDRAdHocEmailModal({
               <Mail className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-neutral-950 flex items-center gap-2">
-                Compose Email (Anyone)
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                  Google Workspace
-                </span>
+              <h2 className="text-sm font-bold text-neutral-950">
+                Compose Email
               </h2>
               <p className="text-xs text-neutral-500 mt-0.5">
-                From: <strong className="text-neutral-800 font-mono">{sdrUser.workspace_email || sdrUser.email}</strong>
+                From: <span className="text-neutral-700 font-mono">{sdrUser.workspace_email || sdrUser.email}</span>
               </p>
             </div>
           </div>
@@ -166,20 +163,15 @@ export function SDRAdHocEmailModal({
             />
           </div>
 
-          <div className="flex items-center justify-between pt-3 border-t border-neutral-100">
-            <span className="text-[11px] text-neutral-400">
-              Delivered via Gmail REST API • Saved in Firestore
-            </span>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isSending}
-                className="px-3.5 py-2 text-xs font-semibold text-neutral-600 hover:text-neutral-900 border border-neutral-200 hover:bg-neutral-50 rounded-xl transition cursor-pointer"
-              >
-                Cancel
-              </button>
+          <div className="flex items-center justify-end pt-3 border-t border-neutral-100 gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSending}
+              className="px-3.5 py-2 text-xs font-semibold text-neutral-600 hover:text-neutral-900 border border-neutral-200 hover:bg-neutral-50 rounded-xl transition cursor-pointer"
+            >
+              Cancel
+            </button>
               <button
                 type="submit"
                 disabled={isSending}
@@ -197,7 +189,6 @@ export function SDRAdHocEmailModal({
                   </>
                 )}
               </button>
-            </div>
           </div>
         </form>
       </div>

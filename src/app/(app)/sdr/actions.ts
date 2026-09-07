@@ -18,6 +18,8 @@ import {
   SDRScheduledMeeting,
   SDRCallLog,
   SDRSentSMS,
+  SDR_TARGET_INDUSTRIES,
+  SDRChatMessage,
 } from "@/components/sdr/types";
 import {
   getServiceAccountCredentials,
@@ -736,14 +738,6 @@ Make sure the "commonProblems" represent genuine, universal operational pains th
   };
 }
 
-export interface SDRChatMessage {
-  id: string;
-  direction: "inbound" | "outbound";
-  body: string;
-  created_at: string;
-  delivery_status?: string;
-}
-
 export async function getLeadSMSHistory(
   leadId: any,
   phone: string
@@ -1206,11 +1200,16 @@ export async function testSDRWorkspaceSMTP(
   }
 }
 
-export const testSDRWorkspaceAuth = testSDRWorkspaceSMTP;
+export async function testSDRWorkspaceAuth(
+  sdrId: string
+): Promise<{ success: boolean; error?: string }> {
+  return testSDRWorkspaceSMTP(sdrId);
+}
 
 // -------------------------------------------------------------
 // POOL CONCURRENCY CLAIMING & LEAD FETCHING
 // -------------------------------------------------------------
+
 export async function getSDRPoolLeads(
   sdrId?: string,
   sdrName?: string,
@@ -1219,23 +1218,27 @@ export async function getSDRPoolLeads(
   try {
     const supabase = getSupabaseClient();
 
-    // If no SDR is logged in, show unassigned leads preview
+    // If no SDR is logged in, show unassigned leads preview strictly within target industries & completed context
     if (!sdrId) {
       const { data, error } = await supabase
         .from("leads")
         .select("*")
         .is("assigned_sdr_id", null)
+        .in("Industry", SDR_TARGET_INDUSTRIES)
+        .eq("context_status", "COMPLETED")
         .order("id", { ascending: true })
         .limit(targetPoolSize);
       if (error) throw error;
       return (data || []).map(mapLeadRow);
     }
 
-    // 1. Fetch leads currently assigned to this SDR that are still in pool
+    // 1. Fetch leads currently assigned to this SDR that are in target industries and have completed context
     const { data: existing, error: existingErr } = await supabase
       .from("leads")
       .select("*")
       .eq("assigned_sdr_id", sdrId)
+      .in("Industry", SDR_TARGET_INDUSTRIES)
+      .eq("context_status", "COMPLETED")
       .in("call_status", ["assigned", "new"])
       .is("next_followup_at", null)
       .order("id", { ascending: true });
@@ -1244,45 +1247,35 @@ export async function getSDRPoolLeads(
 
     let pool = (existing || []).map(mapLeadRow);
 
-    // 2. If SDR has fewer than targetPoolSize active leads, atomically claim next batch
+    // 2. If SDR has fewer than targetPoolSize active leads, claim next batch from target industries with completed context
     const needed = targetPoolSize - pool.length;
     if (needed > 0) {
       try {
-        // Attempt atomic batch claim via Postgres RPC function
-        const { data: claimed, error: rpcErr } = await supabase.rpc("claim_sdr_lead_batch", {
-          p_sdr_id: sdrId,
-          p_sdr_name: sdrName || sdrId,
-          p_limit: needed,
-        });
+        const { data: unassigned } = await supabase
+          .from("leads")
+          .select("id")
+          .is("assigned_sdr_id", null)
+          .in("Industry", SDR_TARGET_INDUSTRIES)
+          .eq("context_status", "COMPLETED")
+          .order("id", { ascending: true })
+          .limit(needed);
 
-        if (!rpcErr && claimed && Array.isArray(claimed) && claimed.length > 0) {
-          const newlyClaimed = (claimed as any[]).map(mapLeadRow);
-          pool = [...pool, ...newlyClaimed];
-        } else {
-          // Fallback if RPC function is not yet installed in Supabase:
-          const { data: unassigned } = await supabase
+        if (unassigned && unassigned.length > 0) {
+          const ids = unassigned.map((u: any) => u.id);
+          const { data: updated } = await supabase
             .from("leads")
-            .select("id")
+            .update({
+              assigned_sdr_id: sdrId,
+              assigned_sdr_name: sdrName || sdrId,
+              assigned_at: new Date().toISOString(),
+              call_status: "assigned",
+            })
+            .in("id", ids)
             .is("assigned_sdr_id", null)
-            .order("id", { ascending: true })
-            .limit(needed);
+            .select("*");
 
-          if (unassigned && unassigned.length > 0) {
-            const ids = unassigned.map((u: any) => u.id);
-            const { data: updated } = await supabase
-              .from("leads")
-              .update({
-                assigned_sdr_id: sdrId,
-                assigned_sdr_name: sdrName || sdrId,
-                assigned_at: new Date().toISOString(),
-                call_status: "assigned",
-              })
-              .in("id", ids)
-              .select("*");
-
-            if (updated && updated.length > 0) {
-              pool = [...pool, ...updated.map(mapLeadRow)];
-            }
+          if (updated && updated.length > 0) {
+            pool = [...pool, ...updated.map(mapLeadRow)];
           }
         }
       } catch (claimErr) {
@@ -1304,30 +1297,22 @@ export async function claimNextBatch(
 ): Promise<SDRLead[]> {
   try {
     const supabase = getSupabaseClient();
-    try {
-      const { data: claimed, error: rpcErr } = await supabase.rpc("claim_sdr_lead_batch", {
-        p_sdr_id: sdrId,
-        p_sdr_name: sdrName || sdrId,
-        p_limit: count,
-      });
 
-      if (!rpcErr && claimed && Array.isArray(claimed) && claimed.length > 0) {
-        return (claimed as any[]).map(mapLeadRow);
-      }
-    } catch {}
-
-    // Fallback
-    const { data: unassigned } = await supabase
+    // Query unassigned leads strictly restricted to target industries & completed context
+    const { data: unassigned, error: selectErr } = await supabase
       .from("leads")
       .select("id")
       .is("assigned_sdr_id", null)
+      .in("Industry", SDR_TARGET_INDUSTRIES)
+      .eq("context_status", "COMPLETED")
       .order("id", { ascending: true })
       .limit(count);
 
+    if (selectErr) throw selectErr;
     if (!unassigned || unassigned.length === 0) return [];
 
     const ids = unassigned.map((u: any) => u.id);
-    const { data: updated } = await supabase
+    const { data: updated, error: updateErr } = await supabase
       .from("leads")
       .update({
         assigned_sdr_id: sdrId,
@@ -1336,8 +1321,10 @@ export async function claimNextBatch(
         call_status: "assigned",
       })
       .in("id", ids)
+      .is("assigned_sdr_id", null)
       .select("*");
 
+    if (updateErr) throw updateErr;
     return (updated || []).map(mapLeadRow);
   } catch (err: any) {
     console.error("[SDR Actions] claimNextBatch error:", err);
@@ -1352,6 +1339,8 @@ export async function getSDRFollowUpLeads(sdrId: string): Promise<SDRLead[]> {
       .from("leads")
       .select("*")
       .eq("assigned_sdr_id", sdrId)
+      .in("Industry", SDR_TARGET_INDUSTRIES)
+      .eq("context_status", "COMPLETED")
       .not("next_followup_at", "is", null)
       .order("next_followup_at", { ascending: true });
 

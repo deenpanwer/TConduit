@@ -29,6 +29,8 @@ import {
   Ban,
   ChevronDown,
   Video,
+  CheckCircle2,
+  Sparkles,
 } from "lucide-react";
 import { SDRLead, SDRWeatherIntel, SDRBattlecard, SDRUser, SDRLeadNote } from "./types";
 import { completeLeadCall, logSDRCall } from "@/app/(app)/sdr/actions";
@@ -42,6 +44,7 @@ interface SDRModalProps {
   onOpenSMS?: (lead: SDRLead) => void;
   onOpenEmail?: (lead: SDRLead) => void;
   onCallCompleted?: (updatedLead: SDRLead) => void;
+  onCallInitiated?: () => void;
 }
 
 function getTimeOfDay(timeStr?: string | null): string {
@@ -103,6 +106,44 @@ function getWeatherIcon(condition: string, isDay: boolean) {
   );
 }
 
+const OUTCOMES = [
+  {
+    id: "callback_7d",
+    label: "Busy / Callback",
+    sub: "+7 days follow-up",
+    icon: Clock,
+    color: "text-blue-600",
+  },
+  {
+    id: "no_answer_2d",
+    label: "Didn't Pick",
+    sub: "+2 days callback",
+    icon: PhoneOff,
+    color: "text-neutral-500",
+  },
+  {
+    id: "not_interested_30d",
+    label: "Not Interested",
+    sub: "+30 days recycle",
+    icon: Ban,
+    color: "text-amber-600",
+  },
+  {
+    id: "custom",
+    label: "Custom Time",
+    sub: "Pick exact date/time",
+    icon: Calendar,
+    color: "text-purple-600",
+  },
+  {
+    id: "converted",
+    label: "Demo Booked",
+    sub: "Qualified / Demo",
+    icon: UserCheck,
+    color: "text-emerald-600",
+  },
+] as const;
+
 export function SDRModal({
   lead,
   currentUser,
@@ -111,6 +152,7 @@ export function SDRModal({
   onOpenSMS,
   onOpenEmail,
   onCallCompleted,
+  onCallInitiated,
 }: SDRModalProps) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -121,7 +163,20 @@ export function SDRModal({
   const [isCalling, setIsCalling] = useState(false);
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
 
-  const handleCloudTalkCall = (phone?: string) => {
+  // Call Notes & Outcome State
+  const [noteText, setNoteText] = useState("");
+  const [selectedOutcome, setSelectedOutcome] = useState<
+    "callback_7d" | "no_answer_2d" | "not_interested_30d" | "custom" | "converted"
+  >("callback_7d");
+  const [customDateTime, setCustomDateTime] = useState("");
+  const [isSubmittingOutcome, setIsSubmittingOutcome] = useState(false);
+  const [outcomeSuccessMessage, setOutcomeSuccessMessage] = useState<string | null>(null);
+  const [notesHistory, setNotesHistory] = useState<SDRLeadNote[]>([]);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Unified Call Handler: triggers desktop dialer, web dialer window & logs call
+  const handleUnifiedCall = (phone?: string) => {
     if (!phone) return;
     let clean = phone.replace(/[^\d+]/g, "");
     if (!clean.startsWith("+")) {
@@ -135,14 +190,23 @@ export function SDRModal({
     setIsCalling(true);
     setTimeout(() => setIsCalling(false), 3000);
 
-    // Trigger tel: which routes to CloudTalk Desktop App or Click-to-Call Extension
+    // 1. Trigger tel: protocol (activates CloudTalk Desktop App or Extension)
     const a = document.createElement("a");
     a.href = `tel:${clean}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
 
-    // Log call attempt in Firestore
+    // 2. Open / Focus CloudTalk Web Dialer in dedicated window
+    try {
+      window.open(
+        "https://phone.cloudtalk.io",
+        "cloudtalk_dialer",
+        "noopener,noreferrer,width=440,height=740"
+      );
+    } catch {}
+
+    // 3. Log call attempt in Firestore
     if (currentUser?.id && lead) {
       logSDRCall({
         sdrId: currentUser.id,
@@ -152,23 +216,15 @@ export function SDRModal({
         companyName: lead.companyName || "Unknown",
         phone: clean,
         outcome: "dialed",
-        notes: "Outbound call dialed via CloudTalk from SDR Detail Modal",
+        notes: "Outbound call dialed via CloudTalk",
       }).catch((err) => {
         console.warn("Call logging error:", err);
       });
     }
+
+    // 4. Update daily dials counter
+    onCallInitiated?.();
   };
-
-  // Call Notes & Outcome State
-  const [noteText, setNoteText] = useState("");
-  const [isSubmittingOutcome, setIsSubmittingOutcome] = useState(false);
-  const [outcomeSuccessMessage, setOutcomeSuccessMessage] = useState<string | null>(null);
-  const [showOutcomePresets, setShowOutcomePresets] = useState(false);
-  const [customDateTime, setCustomDateTime] = useState("");
-  const [showCustomDateInput, setShowCustomDateInput] = useState(false);
-  const [notesHistory, setNotesHistory] = useState<SDRLeadNote[]>([]);
-
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Auto-resize textarea as user types
   const handleNoteInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -187,8 +243,8 @@ export function SDRModal({
       setNotesHistory([]);
     }
     setNoteText("");
-    setShowOutcomePresets(false);
-    setShowCustomDateInput(false);
+    setSelectedOutcome("callback_7d");
+    setCustomDateTime("");
     setOutcomeSuccessMessage(null);
   }, [lead]);
 
@@ -325,10 +381,7 @@ export function SDRModal({
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const handleRecordOutcome = async (
-    outcome: "no_answer_2d" | "callback_7d" | "not_interested_30d" | "custom" | "converted",
-    customDate?: string
-  ) => {
+  const handleSaveAndDone = async () => {
     if (!lead?.id) return;
     setIsSubmittingOutcome(true);
 
@@ -341,22 +394,20 @@ export function SDRModal({
         sdrId,
         sdrName,
         noteText: noteText.trim(),
-        outcome,
-        customDate: customDate || customDateTime,
+        outcome: selectedOutcome,
+        customDate: selectedOutcome === "custom" ? customDateTime : undefined,
       });
 
       if (res.success && res.updatedLead) {
         setNotesHistory(res.updatedLead.notes || []);
         setNoteText("");
-        setShowOutcomePresets(false);
-        setShowCustomDateInput(false);
 
-        let outcomeLabel = "Call recorded";
-        if (outcome === "no_answer_2d") outcomeLabel = "Scheduled callback in 2 days";
-        else if (outcome === "callback_7d") outcomeLabel = "Scheduled callback in 7 days";
-        else if (outcome === "not_interested_30d") outcomeLabel = "Recycled to 30-day follow-up";
-        else if (outcome === "custom") outcomeLabel = "Custom callback scheduled";
-        else if (outcome === "converted") outcomeLabel = "Marked converted / demo booked";
+        let outcomeLabel = "Call saved";
+        if (selectedOutcome === "no_answer_2d") outcomeLabel = "Callback scheduled in 2 days";
+        else if (selectedOutcome === "callback_7d") outcomeLabel = "Callback scheduled in 7 days";
+        else if (selectedOutcome === "not_interested_30d") outcomeLabel = "Recycled (30-day follow-up)";
+        else if (selectedOutcome === "custom") outcomeLabel = "Custom callback scheduled";
+        else if (selectedOutcome === "converted") outcomeLabel = "Marked converted / demo booked";
 
         setOutcomeSuccessMessage(outcomeLabel);
         onCallCompleted?.(res.updatedLead);
@@ -370,15 +421,15 @@ export function SDRModal({
             contactName: lead.fullName || "Contact",
             companyName: lead.companyName || "Unknown",
             phone: lead.phone || "",
-            outcome,
+            outcome: selectedOutcome,
             notes: noteText.trim() || `Outcome: ${outcomeLabel}`,
           }).catch(() => {});
         }
 
-        // Smooth transition: close after brief feedback
+        // Smooth close after brief feedback
         setTimeout(() => {
           onClose();
-        }, 1100);
+        }, 800);
       } else {
         alert(res.error || "Failed to record call outcome.");
       }
@@ -396,142 +447,126 @@ export function SDRModal({
   const tempC = tempF !== null && tempF !== undefined ? Math.round(((tempF - 32) * 5) / 9) : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
       <div
-        className="w-[96vw] max-w-4xl max-h-[92vh] bg-white border border-neutral-200 rounded-xl shadow-2xl flex flex-col overflow-hidden text-neutral-900"
+        className="w-[98vw] max-w-6xl h-[92vh] max-h-[92vh] bg-white border border-neutral-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-neutral-900"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header Slab */}
-        <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-white shrink-0">
-          {/* Left: Contact Info */}
-          <div className="space-y-1">
-            <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold tracking-tight text-neutral-900">
+        <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white shrink-0">
+          {/* Left: Contact Info & Action Strip */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-xl font-bold tracking-tight text-neutral-950">
                 {lead.fullName}
               </h2>
-              <span className="text-xs uppercase tracking-wider font-semibold text-neutral-600 border border-neutral-200 px-2.5 py-0.5 rounded bg-neutral-50">
+              <span className="text-xs uppercase tracking-wider font-semibold text-neutral-700 border border-neutral-200 px-2 py-0.5 rounded-md bg-neutral-100">
                 {lead.title}
               </span>
+              <span className="text-sm font-semibold text-neutral-800">
+                {lead.companyName}
+              </span>
+              {lead.industry && (
+                <span className="text-[11px] font-medium text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded-md border border-neutral-200">
+                  {lead.industry}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-3 text-sm text-neutral-600">
-              <span className="font-semibold text-neutral-800">{lead.companyName}</span>
 
-              {/* Phone & Actions */}
+            {/* Quick Actions Strip */}
+            <div className="flex items-center gap-2 flex-wrap">
               {lead.phone && (
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 font-mono text-neutral-800">
+                <>
+                  <div className="flex items-center gap-1.5 font-mono text-xs text-neutral-800 bg-neutral-50 px-2.5 py-1 rounded-lg border border-neutral-200">
                     <Phone className="w-3.5 h-3.5 text-neutral-400" />
-                    <span className="font-medium">{lead.phone}</span>
+                    <span className="font-semibold">{lead.phone}</span>
                     <button
                       onClick={() => handleCopy(lead.phone, "phone")}
                       title="Copy phone number"
-                      className="p-1 text-neutral-400 hover:text-neutral-900 transition-colors"
+                      className="p-0.5 text-neutral-400 hover:text-neutral-900 transition-colors ml-1"
                     >
                       {copiedField === "phone" ? (
-                        <Check className="w-3.5 h-3.5 text-neutral-900" />
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
                     </button>
                   </div>
 
-                  {/* CloudTalk Call Button */}
+                  {/* ONE UNIFIED CALL BUTTON (Desktop App & Web Dialer) */}
                   <button
-                    onClick={() => handleCloudTalkCall(lead.phone)}
+                    onClick={() => handleUnifiedCall(lead.phone)}
                     title="Call via CloudTalk (Desktop App & Web Dialer)"
-                    className="px-2.5 py-0.5 border border-emerald-200 hover:border-emerald-300 text-xs font-semibold text-emerald-800 hover:text-emerald-900 rounded bg-emerald-50 hover:bg-emerald-100 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                    className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer select-none"
                   >
-                    <PhoneCall className="w-3 h-3 text-emerald-600" />
+                    <PhoneCall className="w-3.5 h-3.5 text-white" />
                     <span>{isCalling ? "Dialing..." : "Call"}</span>
                   </button>
+                </>
+              )}
 
-                  {/* CloudTalk Web Dialer Popout Shortcut */}
-                  <button
-                    onClick={() => {
-                      let clean = lead.phone.replace(/[^\d+]/g, "");
-                      if (!clean.startsWith("+")) {
-                        clean = clean.length === 10 ? `+1${clean}` : `+${clean}`;
-                      }
-                      try {
-                        navigator.clipboard.writeText(clean);
-                      } catch {}
-                      window.open(
-                        "https://phone.cloudtalk.io",
-                        "_blank",
-                        "noopener,noreferrer,width=440,height=740"
-                      );
-                    }}
-                    title="Open CloudTalk Online Web Dialer (phone.cloudtalk.io)"
-                    className="px-2 py-0.5 border border-neutral-200 hover:border-neutral-300 text-[11px] font-semibold text-neutral-600 hover:text-neutral-900 rounded bg-white hover:bg-neutral-50 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>Web Dialer</span>
-                    <ExternalLink className="w-2.5 h-2.5 text-neutral-400" />
-                  </button>
+              {/* SMS Button */}
+              {onOpenSMS && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onOpenSMS(lead);
+                  }}
+                  className="h-8 px-3 border border-neutral-200 hover:border-neutral-300 text-xs font-semibold text-neutral-700 hover:text-neutral-900 rounded-lg bg-white hover:bg-neutral-50 transition-colors cursor-pointer"
+                >
+                  SMS
+                </button>
+              )}
 
-                  {/* SMS Button */}
-                  {onOpenSMS && (
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onOpenSMS(lead);
-                      }}
-                      className="px-2 py-0.5 border border-neutral-200 hover:border-neutral-300 text-xs font-semibold text-neutral-700 hover:text-neutral-900 rounded bg-white hover:bg-neutral-50 transition-colors"
-                    >
-                      SMS
-                    </button>
-                  )}
+              {/* Email Button */}
+              {onOpenEmail && lead.email && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onOpenEmail(lead);
+                  }}
+                  className="h-8 px-3 border border-neutral-200 hover:border-neutral-300 text-xs font-semibold text-neutral-700 hover:text-neutral-900 rounded-lg bg-white hover:bg-neutral-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Mail className="w-3.5 h-3.5 text-neutral-500" />
+                  <span>Email</span>
+                </button>
+              )}
 
-                  {/* Email Button */}
-                  {onOpenEmail && lead.email && (
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onOpenEmail(lead);
-                      }}
-                      className="px-2 py-0.5 border border-neutral-200 hover:border-neutral-300 text-xs font-semibold text-neutral-700 hover:text-neutral-900 rounded bg-white hover:bg-neutral-50 transition-colors inline-flex items-center gap-1"
-                    >
-                      <Mail className="w-3 h-3 text-neutral-500" />
-                      <span>Email</span>
-                    </button>
-                  )}
-
-                  {/* Schedule Demo (Google Meet) Button */}
-                  {lead.email && currentUser && (
-                    <button
-                      onClick={() => setIsScheduleModalOpen(true)}
-                      title="Schedule Google Meet Demo with Kaayf Khan as Host"
-                      className="px-2.5 py-0.5 border border-violet-200 hover:border-violet-300 text-xs font-semibold text-violet-800 hover:text-violet-900 rounded bg-violet-50 hover:bg-violet-100 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Video className="w-3 h-3 text-violet-600" />
-                      <span>Schedule Demo</span>
-                    </button>
-                  )}
-                </div>
+              {/* Schedule Demo Button */}
+              {lead.email && currentUser && (
+                <button
+                  onClick={() => setIsScheduleModalOpen(true)}
+                  title="Schedule Google Meet Demo with Kaayf Khan as Host"
+                  className="h-8 px-3 border border-violet-200 hover:border-violet-300 text-xs font-semibold text-violet-800 hover:text-violet-900 rounded-lg bg-violet-50 hover:bg-violet-100 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Video className="w-3.5 h-3.5 text-violet-600" />
+                  <span>Schedule Demo</span>
+                </button>
               )}
             </div>
           </div>
 
-          {/* Right: Highly-Readable Realtime Clock, Time of Day, Weather & Close */}
-          <div className="flex items-center gap-6">
+          {/* Right: Local Clock, Weather & Close */}
+          <div className="flex items-center gap-4 shrink-0 self-start md:self-auto">
             <div className="text-right">
-              <div className="flex items-center justify-end gap-2.5">
+              <div className="flex items-center justify-end gap-2">
                 {displayTime ? (
-                  <span className="font-mono text-lg font-bold text-neutral-950 tracking-tight">
+                  <span className="font-mono text-base font-bold text-neutral-950 tracking-tight">
                     {displayTime}
                   </span>
                 ) : (
                   <span className="text-xs text-neutral-400 font-mono">Local time...</span>
                 )}
                 {timeOfDay && (
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-700 bg-neutral-100 border border-neutral-200 px-2 py-0.5 rounded">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 bg-neutral-100 border border-neutral-200 px-1.5 py-0.5 rounded">
                     {timeOfDay}
                   </span>
                 )}
                 {tempF !== null && tempF !== undefined && (
                   <>
                     <span className="text-neutral-300 font-bold">•</span>
-                    <span className="text-base font-semibold text-neutral-900">
-                      {tempF}°F / {tempC}°C
+                    <span className="text-xs font-semibold text-neutral-800">
+                      {tempF}°F
                     </span>
                     <span title={weather?.condition || "Weather"}>
                       {getWeatherIcon(weather?.condition || "", isDay)}
@@ -539,16 +574,15 @@ export function SDRModal({
                   </>
                 )}
               </div>
-              <div className="text-xs font-medium text-neutral-500 flex items-center justify-end gap-1.5 mt-0.5">
-                <span>{[lead.city, lead.state].filter(Boolean).join(", ") || "Location"}</span>
-                {weather?.condition && <span>• {weather.condition}</span>}
+              <div className="text-[11px] font-medium text-neutral-400 flex items-center justify-end gap-1 mt-0.5">
+                <span>{[lead.city, lead.state].filter(Boolean).join(", ") || "USA"}</span>
               </div>
             </div>
 
             {/* Modal Close Button */}
             <button
               onClick={onClose}
-              className="p-1.5 rounded text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
               aria-label="Close modal"
             >
               <X className="w-5 h-5" />
@@ -556,288 +590,279 @@ export function SDRModal({
           </div>
         </div>
 
-        {/* Modal Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-white">
-          {/* Section 1: AI Battlecard */}
-          {loading ? (
-            <div className="border border-neutral-200 rounded-xl p-6 space-y-3 bg-neutral-50/50">
-              <div className="h-4 w-32 bg-neutral-200 rounded animate-pulse" />
-              <div className="h-4 w-5/6 bg-neutral-200 rounded animate-pulse" />
-              <div className="h-4 w-4/6 bg-neutral-200 rounded animate-pulse" />
-              <div className="h-4 w-3/6 bg-neutral-200 rounded animate-pulse" />
-            </div>
-          ) : battlecard && battlecard.bullets && battlecard.bullets.length > 0 ? (
-            <div className="border border-neutral-200 rounded-xl p-6 bg-neutral-50/40 space-y-4">
-              <ul className="space-y-3 text-[15px] text-neutral-900 leading-normal">
-                {battlecard.bullets.map((bullet, idx) => {
-                  if (typeof bullet === "object" && bullet !== null) {
-                    const label = (bullet as any).label || "Common problems";
-                    const items: string[] = (bullet as any).items || (bullet as any).subBullets || [];
-                    return (
-                      <li key={idx} className="space-y-1.5">
-                        <div className="flex items-start gap-2.5">
-                          <span className="text-neutral-400 font-bold mt-0.5">•</span>
-                          <strong className="font-semibold text-neutral-950">
-                            {label}:
-                          </strong>
-                        </div>
-                        {items.length > 0 && (
-                          <ul className="pl-6 space-y-1 text-[14px] text-neutral-700">
-                            {items.map((subItem, sIdx) => (
-                              <li key={sIdx} className="flex items-start gap-2">
-                                <span className="text-neutral-400 font-medium select-none">–</span>
-                                <span>{subItem.replace(/^[-•*–]\s*/, "")}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  }
-
-                  if (typeof bullet === "string" && bullet.includes("\n")) {
-                    const lines = bullet.split("\n").map((l) => l.trim()).filter(Boolean);
-                    const [headerLine, ...subLines] = lines;
-                    const parts = headerLine.split(":");
-                    const label = parts[0];
-                    const rest = parts.slice(1).join(":").trim();
-                    return (
-                      <li key={idx} className="space-y-1.5">
-                        <div className="flex items-start gap-2.5">
-                          <span className="text-neutral-400 font-bold mt-0.5">•</span>
-                          <span>
-                            <strong className="font-semibold text-neutral-950">
-                              {label}:
-                            </strong>
-                            {rest && <span className="text-neutral-800 ml-1.5">{rest}</span>}
-                          </span>
-                        </div>
-                        {subLines.length > 0 && (
-                          <ul className="pl-6 space-y-1 text-[14px] text-neutral-700">
-                            {subLines.map((sub, sIdx) => (
-                              <li key={sIdx} className="flex items-start gap-2">
-                                <span className="text-neutral-400 font-medium select-none">–</span>
-                                <span>{sub.replace(/^[-•*–]\s*/, "")}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  }
-
-                  const bulletStr = String(bullet);
-                  const colonIdx = bulletStr.indexOf(":");
-                  let label = "";
-                  let text = bulletStr;
-                  if (colonIdx > 0 && colonIdx < 35) {
-                    label = bulletStr.slice(0, colonIdx).trim();
-                    text = bulletStr.slice(colonIdx + 1).trim();
-                  } else {
-                    const defaultLabels = ["What they do", "Model", "Common problems", "Call angle", "EMS & Data Protection"];
-                    label = defaultLabels[idx] || "";
-                  }
-
-                  return (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <span className="text-neutral-400 font-bold mt-0.5">•</span>
-                      <span>
-                        {label ? (
-                          <>
-                            <strong className="font-semibold text-neutral-950">
-                              {label}:
-                            </strong>{" "}
-                            <span className="text-neutral-800">{text}</span>
-                          </>
-                        ) : (
-                          <span className="text-neutral-800">{bulletStr}</span>
-                        )}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : (
-            <div className="py-10 text-center flex flex-col items-center justify-center space-y-3 border border-neutral-200 rounded-xl bg-neutral-50/50">
-              <p className="text-sm text-neutral-600 font-medium">
-                {loadError || "Could not generate AI briefing. Please try again."}
-              </p>
-              <button
-                onClick={() => loadData()}
-                disabled={loading}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 border border-neutral-300 hover:border-neutral-400 rounded-lg text-xs font-semibold text-neutral-800 hover:text-neutral-950 bg-white hover:bg-neutral-50 shadow-xs transition-all cursor-pointer"
-              >
-                <RotateCcw className={`w-3.5 h-3.5 text-neutral-600 ${loading ? "animate-spin" : ""}`} />
-                <span>Retry</span>
-              </button>
-            </div>
-          )}
-
-          {/* Section 2: Call Notes & "Done with Call" Workflow */}
-          <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4 shadow-xs">
-            <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-md bg-neutral-100 flex items-center justify-center text-neutral-700">
-                  <Clock className="w-3.5 h-3.5" />
-                </div>
-                <h3 className="text-sm font-bold text-neutral-900">
-                  Call Notes & Outcome
-                </h3>
-              </div>
-
-              {outcomeSuccessMessage && (
-                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 animate-in fade-in">
-                  ✓ {outcomeSuccessMessage}
-                </span>
-              )}
-            </div>
-
-            {/* Existing Chronological Notes History */}
-            {notesHistory.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-                  Notes History ({notesHistory.length})
-                </div>
-                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                  {notesHistory.map((n, i) => (
-                    <div
-                      key={n.id || i}
-                      className="p-3 rounded-lg bg-neutral-50 border border-neutral-200/80 text-xs space-y-1"
+        {/* Modal Scrollable Body: Spacious 2 Columns on Desktop */}
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 bg-neutral-50/40">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start max-w-7xl mx-auto w-full">
+            
+            {/* LEFT COLUMN: AI Research & Battlecard (7 cols) */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="bg-white border border-neutral-200 rounded-2xl p-6 shadow-xs space-y-4">
+                <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-violet-600" />
+                    <h3 className="text-sm font-bold text-neutral-950">
+                      AI Company Briefing & Opener
+                    </h3>
+                  </div>
+                  {lead.domain && (
+                    <a
+                      href={lead.webAddress?.startsWith("http") ? lead.webAddress : `https://${lead.domain}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-neutral-400 hover:text-neutral-700 inline-flex items-center gap-1 font-mono transition-colors"
                     >
-                      <div className="flex items-center justify-between text-neutral-500 font-medium">
-                        <span className="font-semibold text-neutral-800">
-                          {n.sdr_name || "SDR"}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {n.call_outcome && (
-                            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-neutral-200/80 text-neutral-700">
-                              {n.call_outcome.replace(/_/g, " ")}
-                            </span>
-                          )}
-                          <span className="text-[10px] text-neutral-400">
-                            {new Date(n.created_at).toLocaleDateString()} at{" "}
-                            {new Date(n.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="text-neutral-700 leading-relaxed">{n.text}</p>
-                    </div>
-                  ))}
+                      <span>{lead.domain}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
-              </div>
-            )}
 
-            {/* Auto-expanding Textarea for taking new notes */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-neutral-700">
-                New Note / Call Summary
-              </label>
-              <textarea
-                ref={textareaRef}
-                value={noteText}
-                onChange={handleNoteInput}
-                rows={2}
-                placeholder="Type note details here (auto-expands as you type)..."
-                className="w-full px-3.5 py-2.5 text-xs border border-neutral-200 rounded-lg focus:outline-none focus:border-neutral-400 bg-neutral-50/40 focus:bg-white text-neutral-900 leading-relaxed font-sans resize-none transition-all"
-              />
+                {loading ? (
+                  <div className="space-y-3 py-4">
+                    <div className="h-4 w-32 bg-neutral-200 rounded animate-pulse" />
+                    <div className="h-4 w-5/6 bg-neutral-200 rounded animate-pulse" />
+                    <div className="h-4 w-4/6 bg-neutral-200 rounded animate-pulse" />
+                    <div className="h-4 w-3/6 bg-neutral-200 rounded animate-pulse" />
+                  </div>
+                ) : battlecard && battlecard.bullets && battlecard.bullets.length > 0 ? (
+                  <div className="space-y-4">
+                    <ul className="space-y-3.5 text-sm text-neutral-900 leading-relaxed">
+                      {battlecard.bullets.map((bullet, idx) => {
+                        if (typeof bullet === "object" && bullet !== null) {
+                          const label = (bullet as any).label || "Common problems";
+                          const items: string[] = (bullet as any).items || (bullet as any).subBullets || [];
+                          return (
+                            <li key={idx} className="space-y-1.5">
+                              <div className="flex items-start gap-2">
+                                <span className="text-neutral-400 font-bold mt-0.5">•</span>
+                                <strong className="font-semibold text-neutral-950">
+                                  {label}:
+                                </strong>
+                              </div>
+                              {items.length > 0 && (
+                                <ul className="pl-5 space-y-1 text-xs text-neutral-700">
+                                  {items.map((subItem, sIdx) => (
+                                    <li key={sIdx} className="flex items-start gap-2">
+                                      <span className="text-neutral-400 font-medium select-none">–</span>
+                                      <span>{subItem.replace(/^[-•*–]\s*/, "")}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </li>
+                          );
+                        }
+
+                        if (typeof bullet === "string" && bullet.includes("\n")) {
+                          const lines = bullet.split("\n").map((l) => l.trim()).filter(Boolean);
+                          const [headerLine, ...subLines] = lines;
+                          const parts = headerLine.split(":");
+                          const label = parts[0];
+                          const rest = parts.slice(1).join(":").trim();
+                          return (
+                            <li key={idx} className="space-y-1.5">
+                              <div className="flex items-start gap-2">
+                                <span className="text-neutral-400 font-bold mt-0.5">•</span>
+                                <span>
+                                  <strong className="font-semibold text-neutral-950">
+                                    {label}:
+                                  </strong>
+                                  {rest && <span className="text-neutral-800 ml-1.5">{rest}</span>}
+                                </span>
+                              </div>
+                              {subLines.length > 0 && (
+                                <ul className="pl-5 space-y-1 text-xs text-neutral-700">
+                                  {subLines.map((sub, sIdx) => (
+                                    <li key={sIdx} className="flex items-start gap-2">
+                                      <span className="text-neutral-400 font-medium select-none">–</span>
+                                      <span>{sub.replace(/^[-•*–]\s*/, "")}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </li>
+                          );
+                        }
+
+                        const bulletStr = String(bullet);
+                        const colonIdx = bulletStr.indexOf(":");
+                        let label = "";
+                        let text = bulletStr;
+                        if (colonIdx > 0 && colonIdx < 35) {
+                          label = bulletStr.slice(0, colonIdx).trim();
+                          text = bulletStr.slice(colonIdx + 1).trim();
+                        } else {
+                          const defaultLabels = ["What they do", "Model", "Common problems", "Call angle", "EMS & Data Protection"];
+                          label = defaultLabels[idx] || "";
+                        }
+
+                        return (
+                          <li key={idx} className="flex items-start gap-2.5">
+                            <span className="text-neutral-400 font-bold mt-0.5">•</span>
+                            <span>
+                              {label ? (
+                                <>
+                                  <strong className="font-semibold text-neutral-950">
+                                    {label}:
+                                  </strong>{" "}
+                                  <span className="text-neutral-800">{text}</span>
+                                </>
+                              ) : (
+                                <span className="text-neutral-800">{bulletStr}</span>
+                              )}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="py-8 text-center flex flex-col items-center justify-center space-y-3">
+                    <p className="text-xs text-neutral-500 font-medium">
+                      {loadError || "Briefing ready to generate."}
+                    </p>
+                    <button
+                      onClick={() => loadData()}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-neutral-200 rounded-lg text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shadow-2xs transition cursor-pointer"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 text-neutral-600 ${loading ? "animate-spin" : ""}`} />
+                      <span>Retry Briefing</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Outcome Presets Section */}
-            <div className="pt-2 border-t border-neutral-100 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-neutral-800">
-                  Select Call Outcome Preset:
-                </span>
-                <span className="text-[11px] text-neutral-400">
-                  Automatically schedules follow-up in Cockpit
-                </span>
-              </div>
-
-              {/* Preset Buttons Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button
-                  type="button"
-                  disabled={isSubmittingOutcome}
-                  onClick={() => handleRecordOutcome("no_answer_2d")}
-                  className="p-2.5 text-left border border-neutral-200 hover:border-neutral-300 rounded-lg bg-white hover:bg-neutral-50 transition-colors group cursor-pointer disabled:opacity-50"
-                >
-                  <div className="flex items-center gap-1.5 text-neutral-900 font-semibold text-xs mb-0.5">
-                    <PhoneOff className="w-3.5 h-3.5 text-neutral-500" />
-                    <span>Didn't Pick</span>
+            {/* RIGHT COLUMN: Notes & Outcome Workflow (5 cols) */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-xs space-y-4">
+                <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-neutral-700" />
+                    <h3 className="text-sm font-bold text-neutral-950">
+                      Call Notes & Follow-Up
+                    </h3>
                   </div>
-                  <div className="text-[11px] text-neutral-500">+2 days callback</div>
-                </button>
+                  {outcomeSuccessMessage && (
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 animate-in fade-in">
+                      ✓ {outcomeSuccessMessage}
+                    </span>
+                  )}
+                </div>
 
-                <button
-                  type="button"
-                  disabled={isSubmittingOutcome}
-                  onClick={() => handleRecordOutcome("callback_7d")}
-                  className="p-2.5 text-left border border-neutral-200 hover:border-neutral-300 rounded-lg bg-white hover:bg-neutral-50 transition-colors group cursor-pointer disabled:opacity-50"
-                >
-                  <div className="flex items-center gap-1.5 text-neutral-900 font-semibold text-xs mb-0.5">
-                    <Clock className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Busy / Call Later</span>
-                  </div>
-                  <div className="text-[11px] text-neutral-500">+7 days callback</div>
-                </button>
+                {/* Notes Input */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-neutral-700">
+                    Call Summary / Conversation Notes
+                  </label>
+                  <textarea
+                    ref={textareaRef}
+                    value={noteText}
+                    onChange={handleNoteInput}
+                    rows={4}
+                    placeholder="Type notes from your conversation here (what they said, pain points, next steps)..."
+                    className="w-full px-3.5 py-2.5 text-xs border border-neutral-200 rounded-xl focus:outline-none focus:border-neutral-400 bg-neutral-50/40 focus:bg-white text-neutral-900 leading-relaxed font-sans resize-y min-h-[110px] transition-all"
+                  />
+                </div>
 
-                <button
-                  type="button"
-                  disabled={isSubmittingOutcome}
-                  onClick={() => handleRecordOutcome("not_interested_30d")}
-                  className="p-2.5 text-left border border-neutral-200 hover:border-neutral-300 rounded-lg bg-white hover:bg-neutral-50 transition-colors group cursor-pointer disabled:opacity-50"
-                >
-                  <div className="flex items-center gap-1.5 text-neutral-900 font-semibold text-xs mb-0.5">
-                    <Ban className="w-3.5 h-3.5 text-neutral-400" />
-                    <span>Not Interested</span>
+                {/* Outcome Presets Selector */}
+                <div className="space-y-2 pt-2 border-t border-neutral-100">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-800">
+                      Select Follow-Up Outcome:
+                    </span>
+                    <span className="text-[10px] text-neutral-400">
+                      Schedules callback
+                    </span>
                   </div>
-                  <div className="text-[11px] text-neutral-500">+30 days cold recycle</div>
-                </button>
 
-                <button
-                  type="button"
-                  disabled={isSubmittingOutcome}
-                  onClick={() => setShowCustomDateInput(!showCustomDateInput)}
-                  className={`p-2.5 text-left border rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
-                    showCustomDateInput
-                      ? "border-neutral-900 bg-neutral-50"
-                      : "border-neutral-200 hover:border-neutral-300 bg-white hover:bg-neutral-50"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-neutral-900 font-semibold text-xs mb-0.5">
-                    <Calendar className="w-3.5 h-3.5 text-purple-600" />
-                    <span>Custom Time</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {OUTCOMES.map((item) => {
+                      const isSelected = selectedOutcome === item.id;
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSelectedOutcome(item.id as any)}
+                          className={`p-2.5 text-left rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                            isSelected
+                              ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
+                              : "border-neutral-200 hover:border-neutral-300 bg-white text-neutral-900 hover:bg-neutral-50"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between w-full mb-1">
+                            <div className="flex items-center gap-1.5">
+                              <Icon className={`w-3.5 h-3.5 ${isSelected ? "text-white" : item.color}`} />
+                              <span className="text-xs font-semibold">{item.label}</span>
+                            </div>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                          </div>
+                          <div className={`text-[11px] ${isSelected ? "text-neutral-300" : "text-neutral-500"}`}>
+                            {item.sub}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="text-[11px] text-neutral-500">Pick exact date/hour</div>
-                </button>
-              </div>
 
-              {/* Custom Date Picker Expansion */}
-              {showCustomDateInput && (
-                <div className="p-3 bg-neutral-50 border border-neutral-200 rounded-lg flex items-center gap-3 animate-in fade-in">
-                  <div className="flex-1">
-                    <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                      Choose Follow-Up Date & Time:
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={customDateTime}
-                      onChange={(e) => setCustomDateTime(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded font-mono text-neutral-900 focus:outline-none focus:border-neutral-400"
-                    />
-                  </div>
+                  {/* Custom Date Input */}
+                  {selectedOutcome === "custom" && (
+                    <div className="p-3 bg-neutral-50 border border-neutral-200 rounded-xl space-y-1.5 animate-in fade-in">
+                      <label className="block text-[11px] font-semibold text-neutral-700">
+                        Select Custom Date & Time:
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={customDateTime}
+                        onChange={(e) => setCustomDateTime(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-400"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Primary Action: Done / Save Call Button */}
+                <div className="pt-2">
                   <button
                     type="button"
-                    disabled={isSubmittingOutcome || !customDateTime}
-                    onClick={() => handleRecordOutcome("custom", customDateTime)}
-                    className="mt-4 px-4 py-1.5 bg-neutral-900 hover:bg-black text-white text-xs font-semibold rounded transition-colors disabled:opacity-40"
+                    disabled={isSubmittingOutcome || (selectedOutcome === "custom" && !customDateTime)}
+                    onClick={handleSaveAndDone}
+                    className="w-full h-11 bg-neutral-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 select-none"
                   >
-                    Save Custom
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>{isSubmittingOutcome ? "Saving to Follow-Ups..." : "Done / Save Call"}</span>
                   </button>
                 </div>
-              )}
+
+                {/* Notes History If Present */}
+                {notesHistory.length > 0 && (
+                  <div className="pt-3 border-t border-neutral-100 space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                      Past Notes ({notesHistory.length})
+                    </span>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                      {notesHistory.map((n, i) => (
+                        <div
+                          key={n.id || i}
+                          className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-200/80 text-xs space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between text-neutral-500 font-medium">
+                            <span className="font-semibold text-neutral-800">{n.sdr_name || "SDR"}</span>
+                            <span className="text-[10px] text-neutral-400">
+                              {new Date(n.created_at).toLocaleDateString()}
+                            </span>
+                          </div>
+                          <p className="text-neutral-700 text-[11px] leading-relaxed">{n.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
+
           </div>
         </div>
 

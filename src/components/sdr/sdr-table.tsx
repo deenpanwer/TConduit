@@ -305,18 +305,25 @@ export function SDRTable({
                   <div className="text-sm font-medium text-neutral-900">
                     {lead.companyName}
                   </div>
-                  {lead.domain && (
-                    <a
-                      href={lead.webAddress?.startsWith("http") ? lead.webAddress : `https://${lead.domain}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-700 transition-colors mt-0.5"
-                    >
-                      <span>{lead.domain}</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  )}
+                  <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                    {lead.domain && (
+                      <a
+                        href={lead.webAddress?.startsWith("http") ? lead.webAddress : `https://${lead.domain}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-700 transition-colors"
+                      >
+                        <span>{lead.domain}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                    {lead.industry && (
+                      <span className="text-[10px] text-neutral-500 font-medium bg-neutral-100 px-1.5 py-0.2 rounded border border-neutral-200">
+                        {lead.industry}
+                      </span>
+                    )}
+                  </div>
                 </td>
 
                 {/* Direct Phone */}

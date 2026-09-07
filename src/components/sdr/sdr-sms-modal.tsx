@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { X, Send, Phone, MessageSquare, Clock, Check, CheckCheck, AlertCircle, Sparkles } from "lucide-react";
-import { SDRLead, SDRUser } from "./types";
+import { SDRLead, SDRUser, SDRChatMessage } from "./types";
 import { calculateSMSSegments, SMSSegmentInfo } from "@/lib/sms-segment-calculator";
-import { getLeadSMSHistory, sendLeadSMS, SDRChatMessage } from "@/app/(app)/sdr/actions";
+import { getLeadSMSHistory, sendLeadSMS } from "@/app/(app)/sdr/actions";
 
 interface SDRSMSModalProps {
   lead: SDRLead | null;
