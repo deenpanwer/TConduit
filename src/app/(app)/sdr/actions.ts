@@ -1228,6 +1228,7 @@ export async function testSDRWorkspaceAuth(
  * Helper to claim unassigned leads for an SDR with Telnyx verification and line type prioritization.
  * Tier 1 (High Priority): phone_verification_status='VERIFIED' AND phone_line_type='mobile'
  * Tier 2 (Second Priority): phone_verification_status='VERIFIED' AND phone_line_type='voip'
+ * STRICT PHONE UNIQUENESS: Every lead claimed has a distinct phone number not held by ANY SDR.
  */
 async function claimPrioritizedBatch(
   supabase: any,
@@ -1238,22 +1239,40 @@ async function claimPrioritizedBatch(
   if (count <= 0) return [];
   const claimedRows: any[] = [];
 
-  // NOTE: Mobile leads temporarily commented out per user request so sales reps only see VoIP leads.
-  /*
-  // 1. High Priority (Tier 1): VERIFIED + MOBILE leads (TEMPORARILY DISABLED)
+  // Step 1: Collect all phone numbers already assigned to ANY SDR
+  const { data: allAssignedRows } = await supabase
+    .from("leads")
+    .select("Phone")
+    .not("assigned_sdr_id", "is", null);
+
+  const existingPhones = new Set<string>();
+  for (const row of allAssignedRows || []) {
+    const p = (row.Phone || "").trim();
+    if (p) existingPhones.add(p);
+  }
+
+  // Step 2: High Priority (Tier 1): VERIFIED + MOBILE leads with unique phone numbers
   const { data: unassignedMobile } = await supabase
     .from("leads")
-    .select("id")
+    .select("*")
     .is("assigned_sdr_id", null)
     .in("Industry", SDR_TARGET_INDUSTRIES)
     .eq("context_status", "COMPLETED")
     .eq("phone_verification_status", "VERIFIED")
     .eq("phone_line_type", "mobile")
     .order("id", { ascending: true })
-    .limit(count);
+    .limit(count * 6);
 
-  if (unassignedMobile && unassignedMobile.length > 0) {
-    const ids = unassignedMobile.map((u: any) => u.id);
+  const selectedMobileIds: number[] = [];
+  for (const lead of unassignedMobile || []) {
+    const p = (lead.Phone || "").trim();
+    if (!p || existingPhones.has(p)) continue;
+    existingPhones.add(p);
+    selectedMobileIds.push(lead.id);
+    if (selectedMobileIds.length >= count) break;
+  }
+
+  if (selectedMobileIds.length > 0) {
     const { data: updatedMobile } = await supabase
       .from("leads")
       .update({
@@ -1262,7 +1281,7 @@ async function claimPrioritizedBatch(
         assigned_at: new Date().toISOString(),
         call_status: "assigned",
       })
-      .in("id", ids)
+      .in("id", selectedMobileIds)
       .is("assigned_sdr_id", null)
       .select("*");
 
@@ -1270,24 +1289,31 @@ async function claimPrioritizedBatch(
       claimedRows.push(...updatedMobile);
     }
   }
-  */
 
-  // Second Priority (Tier 2): VERIFIED + VOIP leads (Currently Primary: VOIP only)
+  // Step 3: Second Priority (Tier 2): VERIFIED + VOIP leads (top up if needed) with unique phone numbers
   const remainingNeeded = count - claimedRows.length;
   if (remainingNeeded > 0) {
     const { data: unassignedVoip } = await supabase
       .from("leads")
-      .select("id")
+      .select("*")
       .is("assigned_sdr_id", null)
       .in("Industry", SDR_TARGET_INDUSTRIES)
       .eq("context_status", "COMPLETED")
       .eq("phone_verification_status", "VERIFIED")
       .eq("phone_line_type", "voip")
       .order("id", { ascending: true })
-      .limit(remainingNeeded);
+      .limit(remainingNeeded * 6);
 
-    if (unassignedVoip && unassignedVoip.length > 0) {
-      const ids = unassignedVoip.map((u: any) => u.id);
+    const selectedVoipIds: number[] = [];
+    for (const lead of unassignedVoip || []) {
+      const p = (lead.Phone || "").trim();
+      if (!p || existingPhones.has(p)) continue;
+      existingPhones.add(p);
+      selectedVoipIds.push(lead.id);
+      if (selectedVoipIds.length >= remainingNeeded) break;
+    }
+
+    if (selectedVoipIds.length > 0) {
       const { data: updatedVoip } = await supabase
         .from("leads")
         .update({
@@ -1296,7 +1322,7 @@ async function claimPrioritizedBatch(
           assigned_at: new Date().toISOString(),
           call_status: "assigned",
         })
-        .in("id", ids)
+        .in("id", selectedVoipIds)
         .is("assigned_sdr_id", null)
         .select("*");
 
@@ -1317,10 +1343,8 @@ export async function getSDRPoolLeads(
   try {
     const supabase = getSupabaseClient();
 
-    // If no SDR is logged in, show unassigned leads preview strictly within target industries, completed context & verified voip
+    // If no SDR is logged in, show unassigned leads preview strictly within target industries, completed context & verified mobile/voip with unique phone numbers
     if (!sdrId) {
-      /*
-      // TEMPORARILY COMMENTED OUT: Mobile leads preview
       const { data: mobileData } = await supabase
         .from("leads")
         .select("*")
@@ -1330,24 +1354,45 @@ export async function getSDRPoolLeads(
         .eq("phone_verification_status", "VERIFIED")
         .eq("phone_line_type", "mobile")
         .order("id", { ascending: true })
-        .limit(targetPoolSize);
-      */
+        .limit(targetPoolSize * 5);
 
-      const { data: voipData } = await supabase
-        .from("leads")
-        .select("*")
-        .is("assigned_sdr_id", null)
-        .in("Industry", SDR_TARGET_INDUSTRIES)
-        .eq("context_status", "COMPLETED")
-        .eq("phone_verification_status", "VERIFIED")
-        .eq("phone_line_type", "voip")
-        .order("id", { ascending: true })
-        .limit(targetPoolSize);
+      const preview: any[] = [];
+      const seenPhones = new Set<string>();
 
-      return (voipData || []).map(mapLeadRow);
+      for (const lead of mobileData || []) {
+        const p = (lead.Phone || "").trim();
+        if (!p || seenPhones.has(p)) continue;
+        seenPhones.add(p);
+        preview.push(lead);
+        if (preview.length >= targetPoolSize) break;
+      }
+
+      if (preview.length < targetPoolSize) {
+        const remaining = targetPoolSize - preview.length;
+        const { data: voipData } = await supabase
+          .from("leads")
+          .select("*")
+          .is("assigned_sdr_id", null)
+          .in("Industry", SDR_TARGET_INDUSTRIES)
+          .eq("context_status", "COMPLETED")
+          .eq("phone_verification_status", "VERIFIED")
+          .eq("phone_line_type", "voip")
+          .order("id", { ascending: true })
+          .limit(remaining * 5);
+
+        for (const lead of voipData || []) {
+          const p = (lead.Phone || "").trim();
+          if (!p || seenPhones.has(p)) continue;
+          seenPhones.add(p);
+          preview.push(lead);
+          if (preview.length >= targetPoolSize) break;
+        }
+      }
+
+      return preview.map(mapLeadRow);
     }
 
-    // 1. Fetch leads currently assigned to this SDR that are in target industries, completed context, and verified voip
+    // 1. Fetch leads currently assigned to this SDR that are in target industries, completed context, and verified mobile/voip
     const { data: existing, error: existingErr } = await supabase
       .from("leads")
       .select("*")
@@ -1355,15 +1400,46 @@ export async function getSDRPoolLeads(
       .in("Industry", SDR_TARGET_INDUSTRIES)
       .eq("context_status", "COMPLETED")
       .eq("phone_verification_status", "VERIFIED")
-      // .in("phone_line_type", ["mobile", "voip"]) // TEMPORARILY COMMENTED OUT: Mobile leads hidden so sales reps only see VoIP
-      .eq("phone_line_type", "voip")
+      .in("phone_line_type", ["mobile", "voip"])
       .in("call_status", ["assigned", "new"])
       .is("next_followup_at", null)
       .order("id", { ascending: true });
 
     if (existingErr) throw existingErr;
 
-    let pool = (existing || []).map(mapLeadRow);
+    // Deduplicate existing active pool by Phone so each phone number appears at most once
+    const seenPhones = new Set<string>();
+    const deduplicatedExisting: any[] = [];
+    const duplicateIdsToUnassign: number[] = [];
+
+    for (const lead of existing || []) {
+      const p = (lead.Phone || "").trim();
+      if (!p || seenPhones.has(p)) {
+        duplicateIdsToUnassign.push(lead.id);
+      } else {
+        seenPhones.add(p);
+        deduplicatedExisting.push(lead);
+      }
+    }
+
+    // Release redundant duplicate rows in the background
+    if (duplicateIdsToUnassign.length > 0) {
+      try {
+        await supabase
+          .from("leads")
+          .update({
+            assigned_sdr_id: null,
+            assigned_sdr_name: null,
+            assigned_at: null,
+            call_status: "new",
+          })
+          .in("id", duplicateIdsToUnassign);
+      } catch (unassignErr) {
+        console.warn("Failed to unassign pool duplicate phone rows:", unassignErr);
+      }
+    }
+
+    let pool = deduplicatedExisting.map(mapLeadRow);
 
     // 2. If SDR has fewer than targetPoolSize active leads, claim next prioritized batch
     const needed = targetPoolSize - pool.length;
@@ -1675,13 +1751,16 @@ export async function sendLeadEmail(params: {
     // Save record in Firestore under /sdrs/{sdrId}/sent_emails/{emailId}
     await sdrDocRef.collection("sent_emails").doc(emailRecord.id).set(emailRecord);
 
-    // Update last_contacted_at in Supabase
+    // Update last_contacted_at and Email in Supabase
     if (leadId) {
       try {
         const supabase = getSupabaseClient();
         await supabase
           .from("leads")
-          .update({ last_contacted_at: new Date().toISOString() })
+          .update({
+            last_contacted_at: new Date().toISOString(),
+            Email: toEmail.trim(),
+          })
           .eq("id", leadId);
       } catch (sbErr) {
         console.warn("[SDR Actions] Supabase last_contacted_at update notice:", sbErr);
@@ -1697,9 +1776,35 @@ export async function sendLeadEmail(params: {
     return {
       success: false,
       error:
-        err.message ||
-        "Failed to send email via Google Workspace. Verify your Google Workspace Service Account setup.",
+        err?.message ||
+        "Failed to send email. Please ensure your Google Workspace account or App Password is valid.",
     };
+  }
+}
+
+export async function updateLeadEmail(
+  leadId: any,
+  email: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const cleanEmail = (email || "").trim();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      return { success: false, error: "Please enter a valid email address." };
+    }
+    const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from("leads")
+      .update({ Email: cleanEmail })
+      .eq("id", leadId);
+
+    if (error) {
+      console.error("[SDR Actions] Supabase updateLeadEmail error:", error);
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  } catch (err: any) {
+    console.error("[SDR Actions] updateLeadEmail error:", err);
+    return { success: false, error: err?.message || "Failed to update lead email." };
   }
 }
 
@@ -2032,7 +2137,7 @@ export async function getSDRCallLogs(sdrId: string): Promise<SDRCallLog[]> {
       .doc(sdrId)
       .collection("call_logs")
       .orderBy("called_at", "desc")
-      .limit(150)
+      .limit(500)
       .get();
 
     const list: SDRCallLog[] = [];
@@ -2056,7 +2161,7 @@ export async function getSDRSentEmails(sdrId: string): Promise<SDREmailMessage[]
       .doc(sdrId)
       .collection("sent_emails")
       .orderBy("sent_at", "desc")
-      .limit(150)
+      .limit(300)
       .get();
 
     const list: SDREmailMessage[] = [];

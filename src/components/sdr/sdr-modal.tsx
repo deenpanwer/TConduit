@@ -555,7 +555,7 @@ export function SDRModal({
               )}
 
               {/* Email Button */}
-              {onOpenEmail && lead.email && (
+              {onOpenEmail && (
                 <button
                   onClick={() => {
                     onOpenEmail(lead);

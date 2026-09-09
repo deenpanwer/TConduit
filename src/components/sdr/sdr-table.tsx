@@ -521,14 +521,14 @@ export function SDRTable({
                     )}
 
                     {/* Email Action */}
-                    {onOpenEmail && lead.email && (
+                    {onOpenEmail && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenEmail(lead);
                         }}
-                        title="Send email via Google Workspace"
-                        className="px-2.5 py-1.5 border border-neutral-200 hover:border-neutral-300 text-neutral-700 hover:text-neutral-900 hover:bg-neutral-50 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1"
+                        title={lead.email ? `Send email to ${lead.email}` : "Add email & send"}
+                        className="px-2.5 py-1.5 border border-neutral-200 hover:border-neutral-300 text-neutral-700 hover:text-neutral-900 hover:bg-neutral-50 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Mail className="w-3 h-3 text-neutral-500" />
                         <span>Email</span>

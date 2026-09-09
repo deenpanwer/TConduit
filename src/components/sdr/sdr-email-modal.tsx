@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { X, Send, Mail, Clock, AlertCircle, Check } from "lucide-react";
 import { SDRLead, SDRUser, SDREmailMessage } from "./types";
-import { sendLeadEmail, getLeadCommunications } from "@/app/(app)/sdr/actions";
+import { sendLeadEmail, getLeadCommunications, updateLeadEmail } from "@/app/(app)/sdr/actions";
 
 interface SDREmailModalProps {
   lead: SDRLead | null;
@@ -11,6 +11,7 @@ interface SDREmailModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSent?: (email: SDREmailMessage) => void;
+  onLeadUpdated?: (lead: SDRLead) => void;
 }
 
 export function SDREmailModal({
@@ -19,7 +20,11 @@ export function SDREmailModal({
   isOpen,
   onClose,
   onSent,
+  onLeadUpdated,
 }: SDREmailModalProps) {
+  const [recipientEmail, setRecipientEmail] = useState("");
+  const [isSavingEmail, setIsSavingEmail] = useState(false);
+  const [emailSavedFeedback, setEmailSavedFeedback] = useState(false);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -30,12 +35,17 @@ export function SDREmailModal({
   // Generate default email template when lead changes
   useEffect(() => {
     if (!isOpen || !lead) {
+      setRecipientEmail("");
+      setEmailSavedFeedback(false);
       setSubject("");
       setBody("");
       setSentHistory([]);
       setStatusMessage(null);
       return;
     }
+
+    setRecipientEmail(lead.email || "");
+    setEmailSavedFeedback(false);
 
     const firstName = lead.firstName || "there";
     const company = lead.companyName || "your team";
@@ -69,6 +79,43 @@ export function SDREmailModal({
 
   if (!isOpen || !lead) return null;
 
+  const handleSaveEmailOnly = async () => {
+    const trimmed = recipientEmail.trim();
+    if (!trimmed || !trimmed.includes("@")) {
+      setStatusMessage({
+        text: "Please enter a valid email address.",
+        type: "error",
+      });
+      return;
+    }
+    setIsSavingEmail(true);
+    try {
+      const res = await updateLeadEmail(lead.id, trimmed);
+      if (res.success) {
+        setEmailSavedFeedback(true);
+        setTimeout(() => setEmailSavedFeedback(false), 3000);
+        const updatedLead: SDRLead = { ...lead, email: trimmed };
+        onLeadUpdated?.(updatedLead);
+        setStatusMessage({
+          text: `Contact email updated to ${trimmed} on lead record.`,
+          type: "success",
+        });
+      } else {
+        setStatusMessage({
+          text: res.error || "Failed to update contact email.",
+          type: "error",
+        });
+      }
+    } catch (err: any) {
+      setStatusMessage({
+        text: err?.message || "Error saving email.",
+        type: "error",
+      });
+    } finally {
+      setIsSavingEmail(false);
+    }
+  };
+
   const handleSendEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.id) {
@@ -79,9 +126,10 @@ export function SDREmailModal({
       return;
     }
 
-    if (!lead.email) {
+    const trimmedEmail = recipientEmail.trim();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
       setStatusMessage({
-        text: "This contact does not have a valid email address.",
+        text: "Please enter a valid recipient email address.",
         type: "error",
       });
       return;
@@ -102,7 +150,7 @@ export function SDREmailModal({
       const res = await sendLeadEmail({
         sdrId: currentUser.id,
         leadId: lead.id,
-        toEmail: lead.email,
+        toEmail: trimmedEmail,
         subject: subject.trim(),
         body: body.trim(),
         companyName: lead.companyName,
@@ -115,6 +163,12 @@ export function SDREmailModal({
           type: "success",
         });
         setSentHistory((prev) => [res.message!, ...prev]);
+        const updatedLead: SDRLead = {
+          ...lead,
+          email: trimmedEmail,
+          last_contacted_at: new Date().toISOString(),
+        };
+        onLeadUpdated?.(updatedLead);
         onSent?.(res.message);
         setTimeout(() => {
           onClose();
@@ -153,7 +207,7 @@ export function SDREmailModal({
                   Email {lead.fullName}
                 </h3>
                 <span className="text-[11px] font-mono text-neutral-500 bg-neutral-50 px-2 py-0.5 rounded border border-neutral-200">
-                  {lead.email || "No email"}
+                  {recipientEmail || "No email"}
                 </span>
               </div>
               <p className="text-xs text-neutral-500">
@@ -223,6 +277,35 @@ export function SDREmailModal({
           {/* Composer Form */}
           <form onSubmit={handleSendEmail} className="space-y-3">
             <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-neutral-700 flex items-center gap-1.5">
+                  <span>Customer Email (To)</span>
+                  <span className="text-neutral-400 font-normal text-[10px]">Editable recipient</span>
+                </label>
+                {recipientEmail.trim() !== (lead.email || "").trim() && recipientEmail.includes("@") && (
+                  <button
+                    type="button"
+                    onClick={handleSaveEmailOnly}
+                    disabled={isSavingEmail}
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded transition-colors inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {isSavingEmail ? "Saving..." : emailSavedFeedback ? "Saved ✓" : "Save to Lead"}
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
+                <input
+                  type="email"
+                  value={recipientEmail}
+                  onChange={(e) => setRecipientEmail(e.target.value)}
+                  placeholder="customer@company.com"
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-neutral-200 rounded-lg focus:outline-none focus:border-neutral-400 bg-neutral-50/50 focus:bg-white text-neutral-900 font-medium font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-neutral-700 mb-1">
                 Subject
               </label>
@@ -263,7 +346,7 @@ export function SDREmailModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSending || !lead.email}
+                  disabled={isSending || !recipientEmail.trim() || !recipientEmail.includes("@")}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-neutral-900 hover:bg-black text-white text-xs font-semibold rounded-lg shadow-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Send className="w-3 h-3" />

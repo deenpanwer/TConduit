@@ -26,7 +26,7 @@ const CONFIG = {
   
   // Scraping Controls
   MAX_SUBPAGES_TO_SCRAPE: 3,
-  REQUEST_TIMEOUT_MS: 9000,
+  REQUEST_TIMEOUT_MS: 5000,
   USER_AGENT: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 };
 
@@ -290,9 +290,9 @@ async function fetchPageHtml(url: string): Promise<string | null> {
       },
       signal: controller.signal,
     });
+    const text = res.ok ? await res.text() : null;
     clearTimeout(timeout);
-    if (res.ok) return await res.text();
-    return null;
+    return text;
   } catch {
     return null;
   }
@@ -479,9 +479,10 @@ export async function scrapeWebsiteIntel(rawUrl: string): Promise<WebsiteIntel> 
 
   const scrapedContents: string[] = [homeMarkdown];
 
-  // 6. Scrape Up to 4 High-Value, NON-DUPLICATE Subpages
-  const maxSubpages = 4;
-  for (const sub of discoveredSubpages) {
+  // 6. Scrape Up to 3 High-Value, NON-DUPLICATE Subpages
+  const maxSubpages = CONFIG.MAX_SUBPAGES_TO_SCRAPE;
+  const candidateSubpages = discoveredSubpages.slice(0, maxSubpages);
+  for (const sub of candidateSubpages) {
     if (intel.scrapedPages.length >= maxSubpages + 1) break;
 
     const html = await fetchPageHtml(sub.url);
@@ -853,13 +854,42 @@ async function main() {
   } else {
     log(`Fetching up to ${BATCH_SIZE} pending leads from table "${TARGET_TABLE}"...`);
     log(`🎯 Target Priority Industries: [${PRIORITY_INDUSTRIES.join(', ')}]`);
-    log(`📱 Priority Sub-Filter: phone_verification_status='VERIFIED' AND phone_line_type='mobile'`);
+    log(`📱 Priority Sub-Filter: Telnyx VERIFIED (Mobiles first, then VOIPs with unique phone numbers)`);
+
+    // Fetch all phone numbers that ALREADY have completed research so we never waste time re-researching
+    const { data: completedPhoneRows } = await supabase
+      .from(TARGET_TABLE)
+      .select('Phone')
+      .eq('context_status', 'COMPLETED');
+
+    const completedPhones = new Set(
+      (completedPhoneRows || []).map((r: any) => (r.Phone || '').trim()).filter(Boolean)
+    );
+    log(`ℹ️ Found ${completedPhones.size} phone number(s) that already have COMPLETED research.`);
 
     const fetchedLeads: any[] = [];
+    const seenBatchPhones = new Set<string>();
     const needed = BATCH_SIZE;
 
+    // Helper to filter candidates for uniqueness
+    function addUniqueCandidates(candidates: any[]): number {
+      let added = 0;
+      for (const lead of candidates || []) {
+        const p = (lead.Phone || '').trim();
+        // Skip if already in batch or if already researched in DB
+        if (p) {
+          if (seenBatchPhones.has(p) || completedPhones.has(p)) continue;
+          seenBatchPhones.add(p);
+        }
+        fetchedLeads.push(lead);
+        added++;
+        if (fetchedLeads.length >= needed) break;
+      }
+      return added;
+    }
+
     // 1. Tier 1: VERIFIED + MOBILE leads in Target Priority Industries (Business & Financial Services)
-    log(`[Tier 1] Querying VERIFIED + MOBILE leads in [${PRIORITY_INDUSTRIES.join(', ')}]...`);
+    log(`[Tier 1] Querying VERIFIED + MOBILE leads in [${PRIORITY_INDUSTRIES.join(', ')}] with unique phone numbers...`);
     const tier1Res = await supabase
       .from(TARGET_TABLE)
       .select('*')
@@ -868,132 +898,130 @@ async function main() {
       .eq('phone_line_type', 'mobile')
       .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
       .order('id', { ascending: true })
-      .limit(needed - fetchedLeads.length);
+      .limit((needed - fetchedLeads.length) * 5);
 
     if (tier1Res.error) {
       logWarn(`Tier 1 query notice: ${tier1Res.error.message}`);
     }
 
     if (tier1Res.data && tier1Res.data.length > 0) {
-      log(`💎 [Tier 1] Found ${tier1Res.data.length} verified mobile lead(s) in priority industries.`);
-      fetchedLeads.push(...tier1Res.data);
+      const added = addUniqueCandidates(tier1Res.data);
+      log(`💎 [Tier 1] Selected ${added} unique verified mobile lead(s) in priority industries.`);
     }
 
-    // 2. Tier 2: If batch has room, fetch VERIFIED + MOBILE leads across ALL other industries
+    // 2. Tier 2: VERIFIED + VOIP leads in Target Priority Industries (Business & Financial Services)
     if (fetchedLeads.length < needed) {
       const remainingNeeded = needed - fetchedLeads.length;
-      const excludeIds = fetchedLeads.map(l => l.id);
-      log(`[Tier 2] Top-up: Querying other VERIFIED + MOBILE leads across all industries (needed: ${remainingNeeded})...`);
-      let tier2Query = supabase
+      log(`[Tier 2] Querying VERIFIED + VOIP leads in [${PRIORITY_INDUSTRIES.join(', ')}] with unique phone numbers (needed: ${remainingNeeded})...`);
+      const tier2Res = await supabase
+        .from(TARGET_TABLE)
+        .select('*')
+        .in('Industry', PRIORITY_INDUSTRIES)
+        .eq('phone_verification_status', 'VERIFIED')
+        .eq('phone_line_type', 'voip')
+        .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
+        .order('id', { ascending: true })
+        .limit(remainingNeeded * 6);
+
+      if (tier2Res.error) {
+        logWarn(`Tier 2 query notice: ${tier2Res.error.message}`);
+      }
+
+      if (tier2Res.data && tier2Res.data.length > 0) {
+        const added = addUniqueCandidates(tier2Res.data);
+        log(`☎️ [Tier 2] Selected ${added} unique verified VOIP lead(s) in priority industries.`);
+      }
+    }
+
+    // 3. Tier 3: Once priority industries are complete, fetch VERIFIED + MOBILE leads across ALL other industries
+    if (fetchedLeads.length < needed) {
+      const remainingNeeded = needed - fetchedLeads.length;
+      log(`[Tier 3] Top-up: Querying other VERIFIED + MOBILE leads across all industries (needed: ${remainingNeeded})...`);
+      const tier3Res = await supabase
         .from(TARGET_TABLE)
         .select('*')
         .eq('phone_verification_status', 'VERIFIED')
         .eq('phone_line_type', 'mobile')
         .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
         .order('id', { ascending: true })
-        .limit(remainingNeeded);
+        .limit(remainingNeeded * 5);
 
-      if (excludeIds.length > 0) {
-        tier2Query = tier2Query.not('id', 'in', `(${excludeIds.join(',')})`);
-      }
-      const tier2Res = await tier2Query;
-      if (tier2Res.data && tier2Res.data.length > 0) {
-        log(`📱 [Tier 2] Found ${tier2Res.data.length} verified mobile lead(s) in other industries.`);
-        fetchedLeads.push(...tier2Res.data);
-      }
-    }
-
-    // 3. Tier 3: If batch has room, fetch VERIFIED + VOIP leads in Target Priority Industries (Business & Financial Services)
-    if (fetchedLeads.length < needed) {
-      const remainingNeeded = needed - fetchedLeads.length;
-      const excludeIds = fetchedLeads.map(l => l.id);
-      log(`[Tier 3] Top-up: Querying VERIFIED + VOIP leads in [${PRIORITY_INDUSTRIES.join(', ')}] (needed: ${remainingNeeded})...`);
-      let tier3Query = supabase
-        .from(TARGET_TABLE)
-        .select('*')
-        .in('Industry', PRIORITY_INDUSTRIES)
-        .eq('phone_verification_status', 'VERIFIED')
-        .eq('phone_line_type', 'voip')
-        .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
-        .order('id', { ascending: true })
-        .limit(remainingNeeded);
-
-      if (excludeIds.length > 0) {
-        tier3Query = tier3Query.not('id', 'in', `(${excludeIds.join(',')})`);
-      }
-      const tier3Res = await tier3Query;
       if (tier3Res.data && tier3Res.data.length > 0) {
-        log(`☎️ [Tier 3] Found ${tier3Res.data.length} verified VOIP lead(s) in priority industries.`);
-        fetchedLeads.push(...tier3Res.data);
+        const added = addUniqueCandidates(tier3Res.data);
+        log(`📱 [Tier 3] Selected ${added} unique verified mobile lead(s) in other industries.`);
       }
     }
 
-    // 4. Tier 4: If batch has room, fetch VERIFIED + VOIP leads across ALL other industries
+    // 4. Tier 4: VERIFIED + VOIP leads across ALL other industries
     if (fetchedLeads.length < needed) {
       const remainingNeeded = needed - fetchedLeads.length;
-      const excludeIds = fetchedLeads.map(l => l.id);
       log(`[Tier 4] Top-up: Querying other VERIFIED + VOIP leads across all industries (needed: ${remainingNeeded})...`);
-      let tier4Query = supabase
+      const tier4Res = await supabase
         .from(TARGET_TABLE)
         .select('*')
         .eq('phone_verification_status', 'VERIFIED')
         .eq('phone_line_type', 'voip')
         .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
         .order('id', { ascending: true })
-        .limit(remainingNeeded);
+        .limit(remainingNeeded * 5);
 
-      if (excludeIds.length > 0) {
-        tier4Query = tier4Query.not('id', 'in', `(${excludeIds.join(',')})`);
-      }
-      const tier4Res = await tier4Query;
       if (tier4Res.data && tier4Res.data.length > 0) {
-        log(`📞 [Tier 4] Found ${tier4Res.data.length} verified VOIP lead(s) in other industries.`);
-        fetchedLeads.push(...tier4Res.data);
+        const added = addUniqueCandidates(tier4Res.data);
+        log(`📞 [Tier 4] Selected ${added} unique verified VOIP lead(s) in other industries.`);
       }
     }
 
-    // 5. Tier 5: If batch has room, fetch all remaining pending leads in Priority Industries
+    // 5. Tier 5: Other verified leads (landline / toll free) in Priority Industries
     if (fetchedLeads.length < needed) {
       const remainingNeeded = needed - fetchedLeads.length;
-      const excludeIds = fetchedLeads.map(l => l.id);
-      log(`[Tier 5] Top-up: Querying general pending leads in [${PRIORITY_INDUSTRIES.join(', ')}] (needed: ${remainingNeeded})...`);
-      let tier5Query = supabase
+      log(`[Tier 5] Top-up: Querying other verified leads in [${PRIORITY_INDUSTRIES.join(', ')}] (needed: ${remainingNeeded})...`);
+      const tier5Res = await supabase
+        .from(TARGET_TABLE)
+        .select('*')
+        .in('Industry', PRIORITY_INDUSTRIES)
+        .eq('phone_verification_status', 'VERIFIED')
+        .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
+        .order('id', { ascending: true })
+        .limit(remainingNeeded * 5);
+
+      if (tier5Res.data && tier5Res.data.length > 0) {
+        const added = addUniqueCandidates(tier5Res.data);
+        log(`🎯 [Tier 5] Selected ${added} other verified lead(s) in priority industries.`);
+      }
+    }
+
+    // 6. Tier 6: General pending leads in Priority Industries
+    if (fetchedLeads.length < needed) {
+      const remainingNeeded = needed - fetchedLeads.length;
+      log(`[Tier 6] Top-up: Querying general pending leads in [${PRIORITY_INDUSTRIES.join(', ')}] (needed: ${remainingNeeded})...`);
+      const tier6Res = await supabase
         .from(TARGET_TABLE)
         .select('*')
         .in('Industry', PRIORITY_INDUSTRIES)
         .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
         .order('id', { ascending: true })
-        .limit(remainingNeeded);
+        .limit(remainingNeeded * 5);
 
-      if (excludeIds.length > 0) {
-        tier5Query = tier5Query.not('id', 'in', `(${excludeIds.join(',')})`);
-      }
-      const tier5Res = await tier5Query;
-      if (tier5Res.data && tier5Res.data.length > 0) {
-        log(`🎯 [Tier 5] Found ${tier5Res.data.length} pending lead(s) in priority industries.`);
-        fetchedLeads.push(...tier5Res.data);
+      if (tier6Res.data && tier6Res.data.length > 0) {
+        const added = addUniqueCandidates(tier6Res.data);
+        log(`🎯 [Tier 6] Selected ${added} general pending lead(s) in priority industries.`);
       }
     }
 
-    // 6. Tier 6: General Fallback across all industries
+    // 7. Tier 7: General Fallback across all industries
     if (fetchedLeads.length < needed) {
       const remainingNeeded = needed - fetchedLeads.length;
-      const excludeIds = fetchedLeads.map(l => l.id);
-      log(`[Tier 6] General Fallback: Querying remaining pending leads across all industries (needed: ${remainingNeeded})...`);
-      let tier6Query = supabase
+      log(`[Tier 7] General Fallback: Querying remaining pending leads across all industries (needed: ${remainingNeeded})...`);
+      const tier7Res = await supabase
         .from(TARGET_TABLE)
         .select('*')
         .or('context_status.is.null,context_status.eq.pending,context_status.eq.failed')
         .order('id', { ascending: true })
-        .limit(remainingNeeded);
+        .limit(remainingNeeded * 5);
 
-      if (excludeIds.length > 0) {
-        tier6Query = tier6Query.not('id', 'in', `(${excludeIds.join(',')})`);
-      }
-      const tier6Res = await tier6Query;
-      if (tier6Res.data && tier6Res.data.length > 0) {
-        log(`🌐 [Tier 6] Found ${tier6Res.data.length} general pending lead(s).`);
-        fetchedLeads.push(...tier6Res.data);
+      if (tier7Res.data && tier7Res.data.length > 0) {
+        const added = addUniqueCandidates(tier7Res.data);
+        log(`🌐 [Tier 7] Selected ${added} general pending lead(s).`);
       }
     }
 
@@ -1027,9 +1055,12 @@ async function main() {
 
     try {
       // 1. RDAP Domain Age Lookup
+      log(`  ↳ [1/4] Checking RDAP domain age...`);
       const domainIntel = await fetchDomainAge(webAddress || company);
+      log(`  ↳ [1/4] RDAP complete: ${domainIntel.domainAgeYears !== null ? `${domainIntel.domainAgeYears} yrs` : 'N/A'}`);
 
-      // 2. Multi-Page Website Scraping (Top 5 pages)
+      // 2. Multi-Page Website Scraping
+      log(`  ↳ [2/4] Scraping website intel (${webAddress || 'no web address'})...`);
       const websiteIntel = webAddress ? await scrapeWebsiteIntel(webAddress) : {
         baseUrl: '',
         metaTitle: '',
@@ -1039,11 +1070,14 @@ async function main() {
         scrapedPages: [],
         detectedServices: [],
       };
+      log(`  ↳ [2/4] Website scraped: ${websiteIntel.scrapedPages.length} page(s).`);
 
       // 3. LinkedIn & Social Intel Resolution (On-Site + Apify)
+      log(`  ↳ [3/4] Checking social/LinkedIn links...`);
       const linkedInIntel = await resolveLinkedInIntel(company, contactName, websiteIntel);
 
       // 4. Compile Deterministic Context Object
+      log(`  ↳ [4/4] Compiling context & committing to database...`);
       const fullContext = compileLeadContext(lead, domainIntel, websiteIntel, linkedInIntel);
 
       const updatePayload = {
@@ -1069,6 +1103,20 @@ async function main() {
       } else {
         logSuccess(`Lead ${leadId} (${company}) enriched successfully!`);
         printDetailedLeadSummary(leadId, company, lead, domainIntel, websiteIntel, linkedInIntel, updatePayload);
+
+        // Also propagate research context to any duplicate rows with the exact same phone number
+        const leadPhone = (lead.Phone || '').trim();
+        if (leadPhone) {
+          try {
+            await supabase
+              .from(TARGET_TABLE)
+              .update(updatePayload)
+              .eq('Phone', leadPhone)
+              .neq('context_status', 'COMPLETED');
+          } catch (propErr: any) {
+            logWarn(`Notice propagating context to duplicate rows for ${leadPhone}: ${propErr.message}`);
+          }
+        }
       }
     } catch (err: any) {
       logError(`Error processing lead ${leadId}:`, err.message);

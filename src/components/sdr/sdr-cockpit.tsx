@@ -60,6 +60,24 @@ import {
   logSDRCall,
 } from "@/app/(app)/sdr/actions";
 
+/**
+ * Computes the shift date key for Pakistani working hours (PKT, UTC+5).
+ * The shift runs from 6:00 PM PKT (18:00) into late night (3:00 AM - 4:00 AM PKT).
+ * Applying an 8-hour shift offset guarantees that dials between 6:00 PM and 8:00 AM
+ * next morning belong to the exact same shift day key (e.g. "2026-09-09"), preventing
+ * the daily counter from resetting at midnight.
+ */
+export function getPKTShiftDateKey(dateInput: string | number | Date, cutoffHour = 8): string {
+  const d = new Date(dateInput);
+  if (isNaN(d.getTime())) return "";
+  const pktMs = d.getTime() + (5 - cutoffHour) * 60 * 60 * 1000;
+  const shiftedDate = new Date(pktMs);
+  const y = shiftedDate.getUTCFullYear();
+  const m = String(shiftedDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shiftedDate.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export function SDRCockpit() {
   // SDR Auth State (100% independent from EMS auth)
   const [currentUser, setCurrentUser] = useState<SDRUser | null>(null);
@@ -285,12 +303,12 @@ export function SDRCockpit() {
     }
   };
 
-  // Filter calls by "today" vs "all"
+  // Filter calls by current Pakistani shift (6:00 PM - 4:00 AM PKT window) vs "all"
   const todayCalls = useMemo(() => {
-    const todayStr = new Date().toDateString();
+    const shiftKey = getPKTShiftDateKey(new Date());
     return callLogs.filter((call) => {
       try {
-        return new Date(call.called_at).toDateString() === todayStr;
+        return getPKTShiftDateKey(call.called_at) === shiftKey;
       } catch {
         return false;
       }
@@ -981,7 +999,7 @@ export function SDRCockpit() {
                   <tbody className="divide-y divide-neutral-100">
                     {filteredCalls.map((call, idx) => {
                       const callDate = new Date(call.called_at);
-                      const isToday = callDate.toDateString() === new Date().toDateString();
+                      const isToday = getPKTShiftDateKey(call.called_at) === getPKTShiftDateKey(new Date());
                       return (
                         <tr key={call.id || idx} className="hover:bg-neutral-50/60 transition-colors">
                           <td className="py-3.5 px-4 text-neutral-400 font-mono select-none">
@@ -1413,10 +1431,12 @@ export function SDRCockpit() {
         currentUser={currentUser}
         isOpen={!!emailLead}
         onClose={() => setEmailLead(null)}
-        onSent={() => {
+        onLeadUpdated={handleLeadUpdated}
+        onSent={(sentEmail) => {
           if (emailLead) {
             handleLeadUpdated({
               ...emailLead,
+              email: sentEmail?.to_email || emailLead.email,
               last_contacted_at: new Date().toISOString(),
             });
           }
