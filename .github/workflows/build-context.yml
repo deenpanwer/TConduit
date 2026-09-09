@@ -10,10 +10,10 @@ on:
       batch_size:
         description: 'Number of leads to process'
         required: false
-        default: '50'
+        default: '100'
   schedule:
-    # Runs every 4 hours
-    - cron: '0 */4 * * *'
+    # Runs every 30 minutes (48 times a day = 4,800 leads/day)
+    - cron: '*/30 * * * *'
 
 jobs:
   build_context:
@@ -40,5 +40,5 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           APIFY_API_TOKEN: ${{ secrets.APIFY_API_TOKEN }}
           TABLE_NAME: ${{ github.event.inputs.table_name || 'leads' }}
-          BATCH_SIZE: ${{ github.event.inputs.batch_size || '50' }}
+          BATCH_SIZE: ${{ github.event.inputs.batch_size || '100' }}
         run: npx tsx scripts/build-lead-context.ts --table=${{ env.TABLE_NAME }} --batch=${{ env.BATCH_SIZE }}
