@@ -132,7 +132,7 @@ export function SDRSMSModal({ lead, currentUser, isOpen, onClose }: SDRSMSModalP
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/40 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs">
       <div
         className="w-[95vw] max-w-2xl h-[85vh] max-h-[88vh] bg-white border border-neutral-200 rounded-xl shadow-2xl flex flex-col overflow-hidden text-neutral-900"
         onClick={(e) => e.stopPropagation()}

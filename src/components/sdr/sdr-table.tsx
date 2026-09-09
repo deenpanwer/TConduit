@@ -106,6 +106,43 @@ function getPriorityBadge(priority?: string | null) {
   return null;
 }
 
+const OUTCOME_PRESET_STRINGS = [
+  "no_answer_2d",
+  "callback_7d",
+  "not_interested_30d",
+  "custom",
+  "converted",
+  "dnc",
+  "dead_number",
+];
+
+export function getLeadLatestNote(lead: SDRLead) {
+  if (!lead.notes || !Array.isArray(lead.notes) || lead.notes.length === 0) {
+    return null;
+  }
+
+  // Look for real user-written notes first (ignoring automated outcome placeholder tags)
+  const realNotes = lead.notes.filter((n) => {
+    if (!n || !n.text || !n.text.trim()) return false;
+    const text = n.text.trim();
+    return !OUTCOME_PRESET_STRINGS.some(
+      (preset) => text === `Call outcome recorded: ${preset}`
+    );
+  });
+
+  if (realNotes.length > 0) {
+    const latest = realNotes[realNotes.length - 1];
+    return {
+      text: latest.text,
+      author: latest.sdr_name || "SDR",
+      createdAt: latest.created_at,
+      totalCount: realNotes.length,
+    };
+  }
+
+  return null;
+}
+
 export function SDRTable({
   leads,
   currentUser,
@@ -190,6 +227,9 @@ export function SDRTable({
               <th className="py-3.5 px-6 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
                 {activeTab === "followups" ? "Follow-Up" : "Location"}
               </th>
+              <th className="py-3.5 px-6 text-xs font-semibold text-neutral-500 uppercase tracking-wider min-w-[200px] max-w-xs">
+                Note
+              </th>
               <th className="py-3.5 px-6 text-xs font-semibold text-neutral-500 uppercase tracking-wider text-right">
                 Actions
               </th>
@@ -214,6 +254,9 @@ export function SDRTable({
                 </td>
                 <td className="py-4 px-6">
                   <div className="h-4 w-28 bg-neutral-100 rounded animate-pulse" />
+                </td>
+                <td className="py-4 px-6">
+                  <div className="h-4 w-32 bg-neutral-100 rounded animate-pulse" />
                 </td>
                 <td className="py-4 px-6 text-right">
                   <div className="h-8 w-24 bg-neutral-100 rounded ml-auto animate-pulse" />
@@ -243,7 +286,7 @@ export function SDRTable({
 
   return (
     <div className="flex-1 overflow-auto bg-white">
-      <table className="w-full text-left border-collapse min-w-[840px]">
+      <table className="w-full text-left border-collapse min-w-[960px]">
         <thead className="sticky top-0 z-10 bg-neutral-50/95 backdrop-blur-xs border-b border-neutral-200">
           <tr>
             <th className="py-3.5 pl-6 pr-2 w-12 text-xs font-medium text-neutral-400 font-mono">
@@ -260,6 +303,9 @@ export function SDRTable({
             </th>
             <th className="py-3.5 px-6 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
               {activeTab === "followups" ? "Follow-Up Schedule" : "Location / Status"}
+            </th>
+            <th className="py-3.5 px-6 text-xs font-semibold text-neutral-500 uppercase tracking-wider min-w-[200px] max-w-xs">
+              Note
             </th>
             <th className="py-3.5 px-6 text-xs font-semibold text-neutral-500 uppercase tracking-wider text-right">
               Actions
@@ -280,7 +326,7 @@ export function SDRTable({
                 }`}
               >
                 {/* Numbering */}
-                <td className="py-4 pl-6 pr-2 text-xs font-mono text-neutral-400 select-none">
+                <td className="py-4 pl-6 pr-2 text-xs font-mono text-neutral-400 select-text">
                   {index + 1}
                 </td>
 
@@ -329,21 +375,48 @@ export function SDRTable({
                 {/* Direct Phone */}
                 <td className="py-4 px-6">
                   {lead.phone ? (
-                    <div className="inline-flex items-center gap-1.5">
-                      <span className="font-mono text-sm text-neutral-800">
-                        {lead.phone}
-                      </span>
-                      <button
-                        onClick={(e) => handleCopyPhone(lead.phone, lead.id, e)}
-                        title="Copy phone"
-                        className="p-1 text-neutral-400 hover:text-neutral-700 transition-colors"
-                      >
-                        {copiedId === lead.id ? (
-                          <Check className="w-3.5 h-3.5 text-neutral-900" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="font-mono text-sm text-neutral-800 font-medium">
+                          {lead.phone}
+                        </span>
+                        <button
+                          onClick={(e) => handleCopyPhone(lead.phone, lead.id, e)}
+                          title="Copy phone"
+                          className="p-1 text-neutral-400 hover:text-neutral-700 transition-colors"
+                        >
+                          {copiedId === lead.id ? (
+                            <Check className="w-3.5 h-3.5 text-neutral-900" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Telnyx Verified Line Type Badge */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {lead.phone_line_type === "mobile" ? (
+                          <span
+                            title="Telnyx Verified Mobile (High Priority)"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-50 text-emerald-700 border border-emerald-200 tracking-wide"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            Mobile • High Pri
+                          </span>
+                        ) : lead.phone_line_type === "voip" ? (
+                          <span
+                            title="Telnyx Verified VoIP Line (Second Priority)"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-sky-50 text-sky-700 border border-sky-200 tracking-wide"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+                            VoIP Line
+                          </span>
+                        ) : lead.phone_verification_status === "VERIFIED" ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded bg-neutral-100 text-neutral-600 border border-neutral-200">
+                            Verified
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                   ) : (
                     <span className="text-xs text-neutral-400 font-mono">—</span>
@@ -361,6 +434,18 @@ export function SDRTable({
                           {new Date(lead.next_followup_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                         </div>
                       )}
+                      {(() => {
+                        const noteInfo = getLeadLatestNote(lead);
+                        if (noteInfo) {
+                          return (
+                            <div className="flex items-center gap-1 text-[10px] text-blue-600 font-semibold mt-0.5">
+                              <MessageSquare className="w-3 h-3 text-blue-500 shrink-0" />
+                              <span>Note attached</span>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   ) : (
                     <div className="space-y-0.5">
@@ -374,6 +459,50 @@ export function SDRTable({
                       )}
                     </div>
                   )}
+                </td>
+
+                {/* Note Column */}
+                <td className="py-4 px-6 min-w-[200px] max-w-xs">
+                  {(() => {
+                    const noteInfo = getLeadLatestNote(lead);
+                    if (!noteInfo) {
+                      return (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-neutral-400 italic select-none">
+                          <span className="w-1.5 h-1.5 rounded-full bg-neutral-300"></span>
+                          No note
+                        </span>
+                      );
+                    }
+
+                    return (
+                      <div
+                        className="flex items-start gap-2 group/note cursor-pointer"
+                        title={`${noteInfo.author} (${noteInfo.createdAt ? new Date(noteInfo.createdAt).toLocaleDateString() : ""}):\n${noteInfo.text}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectLead(lead);
+                        }}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-neutral-800 line-clamp-2 leading-snug break-words group-hover/note:text-blue-900 transition-colors">
+                            {noteInfo.text}
+                          </p>
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-neutral-400">
+                            <span className="font-semibold text-neutral-500">{noteInfo.author}</span>
+                            {noteInfo.totalCount > 1 && (
+                              <>
+                                <span>•</span>
+                                <span className="text-neutral-500 font-medium">
+                                  {noteInfo.totalCount} notes
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </td>
 
                 {/* Action Buttons: Call, Email, SMS & Research */}

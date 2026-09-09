@@ -89,3 +89,7 @@ supabase-delivery-upgrade.sql
 # Credentials and Keys
 credentials/
 *.json.secret
+
+# Scripts and json reports
+scripts/*.mjs
+scripts/*.json

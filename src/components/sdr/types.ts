@@ -27,6 +27,9 @@ export interface SDRLead {
   title: string;
   companyName: string;
   phone: string;
+  phone_verification_status?: string | null;
+  phone_line_type?: "mobile" | "voip" | "landline" | string | null;
+  phone_carrier?: string | null;
   email: string;
   webAddress: string;
   domain: string;

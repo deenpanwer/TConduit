@@ -25,7 +25,9 @@ import {
   Send,
   Calendar,
   PhoneOff,
+  PhoneMissed,
   UserCheck,
+  UserX,
   Ban,
   ChevronDown,
   Video,
@@ -106,6 +108,16 @@ function getWeatherIcon(condition: string, isDay: boolean) {
   );
 }
 
+function formatDateTimeLocal(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const year = d.getFullYear();
+  const month = pad(d.getMonth() + 1);
+  const day = pad(d.getDate());
+  const hours = pad(d.getHours());
+  const mins = pad(d.getMinutes());
+  return `${year}-${month}-${day}T${hours}:${mins}`;
+}
+
 const OUTCOMES = [
   {
     id: "callback_7d",
@@ -122,16 +134,9 @@ const OUTCOMES = [
     color: "text-neutral-500",
   },
   {
-    id: "not_interested_30d",
-    label: "Not Interested",
-    sub: "+30 days recycle",
-    icon: Ban,
-    color: "text-amber-600",
-  },
-  {
     id: "custom",
     label: "Custom Time",
-    sub: "Pick exact date/time",
+    sub: "Calendar date/time",
     icon: Calendar,
     color: "text-purple-600",
   },
@@ -141,6 +146,27 @@ const OUTCOMES = [
     sub: "Qualified / Demo",
     icon: UserCheck,
     color: "text-emerald-600",
+  },
+  {
+    id: "not_interested_30d",
+    label: "Not Interested",
+    sub: "+30 days recycle",
+    icon: Ban,
+    color: "text-amber-600",
+  },
+  {
+    id: "dnc",
+    label: "Do Not Call",
+    sub: "Opt-out / DNC list",
+    icon: UserX,
+    color: "text-rose-600",
+  },
+  {
+    id: "dead_number",
+    label: "Dead Number",
+    sub: "Disconnected / dead",
+    icon: PhoneMissed,
+    color: "text-neutral-500",
   },
 ] as const;
 
@@ -166,7 +192,7 @@ export function SDRModal({
   // Call Notes & Outcome State
   const [noteText, setNoteText] = useState("");
   const [selectedOutcome, setSelectedOutcome] = useState<
-    "callback_7d" | "no_answer_2d" | "not_interested_30d" | "custom" | "converted"
+    "callback_7d" | "no_answer_2d" | "not_interested_30d" | "custom" | "converted" | "dnc" | "dead_number"
   >("callback_7d");
   const [customDateTime, setCustomDateTime] = useState("");
   const [isSubmittingOutcome, setIsSubmittingOutcome] = useState(false);
@@ -408,6 +434,8 @@ export function SDRModal({
         else if (selectedOutcome === "not_interested_30d") outcomeLabel = "Recycled (30-day follow-up)";
         else if (selectedOutcome === "custom") outcomeLabel = "Custom callback scheduled";
         else if (selectedOutcome === "converted") outcomeLabel = "Marked converted / demo booked";
+        else if (selectedOutcome === "dnc") outcomeLabel = "Marked Do Not Call (DNC)";
+        else if (selectedOutcome === "dead_number") outcomeLabel = "Marked Dead / Disconnected Number";
 
         setOutcomeSuccessMessage(outcomeLabel);
         onCallCompleted?.(res.updatedLead);
@@ -491,6 +519,15 @@ export function SDRModal({
                         <Copy className="w-3.5 h-3.5" />
                       )}
                     </button>
+                    {lead.phone_line_type === "mobile" ? (
+                      <span className="ml-1 px-1.5 py-0.2 text-[10px] font-bold rounded bg-emerald-100 text-emerald-800 uppercase tracking-wide font-sans">
+                        Mobile
+                      </span>
+                    ) : lead.phone_line_type === "voip" ? (
+                      <span className="ml-1 px-1.5 py-0.2 text-[10px] font-semibold rounded bg-sky-100 text-sky-800 uppercase tracking-wide font-sans">
+                        VoIP
+                      </span>
+                    ) : null}
                   </div>
 
                   {/* ONE UNIFIED CALL BUTTON (Desktop App & Web Dialer) */}
@@ -509,7 +546,6 @@ export function SDRModal({
               {onOpenSMS && (
                 <button
                   onClick={() => {
-                    onClose();
                     onOpenSMS(lead);
                   }}
                   className="h-8 px-3 border border-neutral-200 hover:border-neutral-300 text-xs font-semibold text-neutral-700 hover:text-neutral-900 rounded-lg bg-white hover:bg-neutral-50 transition-colors cursor-pointer"
@@ -522,7 +558,6 @@ export function SDRModal({
               {onOpenEmail && lead.email && (
                 <button
                   onClick={() => {
-                    onClose();
                     onOpenEmail(lead);
                   }}
                   className="h-8 px-3 border border-neutral-200 hover:border-neutral-300 text-xs font-semibold text-neutral-700 hover:text-neutral-900 rounded-lg bg-white hover:bg-neutral-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
@@ -778,15 +813,18 @@ export function SDRModal({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    {OUTCOMES.map((item) => {
+                    {OUTCOMES.map((item, idx) => {
                       const isSelected = selectedOutcome === item.id;
                       const Icon = item.icon;
+                      const isLastOdd = idx === OUTCOMES.length - 1 && OUTCOMES.length % 2 !== 0;
                       return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => setSelectedOutcome(item.id as any)}
                           className={`p-2.5 text-left rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                            isLastOdd ? "col-span-2" : ""
+                          } ${
                             isSelected
                               ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
                               : "border-neutral-200 hover:border-neutral-300 bg-white text-neutral-900 hover:bg-neutral-50"
@@ -807,18 +845,124 @@ export function SDRModal({
                     })}
                   </div>
 
-                  {/* Custom Date Input */}
+                  {/* Custom Calendar & Quick Presets Picker */}
                   {selectedOutcome === "custom" && (
-                    <div className="p-3 bg-neutral-50 border border-neutral-200 rounded-xl space-y-1.5 animate-in fade-in">
-                      <label className="block text-[11px] font-semibold text-neutral-700">
-                        Select Custom Date & Time:
-                      </label>
-                      <input
-                        type="datetime-local"
-                        value={customDateTime}
-                        onChange={(e) => setCustomDateTime(e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-400"
-                      />
+                    <div className="p-3.5 bg-neutral-50/90 border border-neutral-200 rounded-xl space-y-3 animate-in fade-in">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-800">
+                          <Calendar className="w-3.5 h-3.5 text-purple-600" />
+                          <span>Callback Calendar</span>
+                        </div>
+                        {customDateTime && (
+                          <span className="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200 font-mono">
+                            {new Date(customDateTime).toLocaleDateString("en-US", { weekday: 'short', month: 'short', day: 'numeric' })} at {new Date(customDateTime).toLocaleTimeString("en-US", { hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Quick Shortcut Buttons */}
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                          Quick Presets:
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              d.setHours(9, 0, 0, 0);
+                              setCustomDateTime(formatDateTimeLocal(d));
+                            }}
+                            className="px-2 py-1.5 text-[11px] font-medium bg-white hover:bg-neutral-100 border border-neutral-200 rounded-lg text-neutral-700 transition cursor-pointer text-center"
+                          >
+                            Tomorrow 9 AM
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              d.setHours(14, 0, 0, 0);
+                              setCustomDateTime(formatDateTimeLocal(d));
+                            }}
+                            className="px-2 py-1.5 text-[11px] font-medium bg-white hover:bg-neutral-100 border border-neutral-200 rounded-lg text-neutral-700 transition cursor-pointer text-center"
+                          >
+                            Tomorrow 2 PM
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 3);
+                              d.setHours(10, 0, 0, 0);
+                              setCustomDateTime(formatDateTimeLocal(d));
+                            }}
+                            className="px-2 py-1.5 text-[11px] font-medium bg-white hover:bg-neutral-100 border border-neutral-200 rounded-lg text-neutral-700 transition cursor-pointer text-center"
+                          >
+                            In 3 Days 10 AM
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              const day = d.getDay();
+                              const diff = d.getDate() + ((1 + 7 - day) % 7 || 7);
+                              d.setDate(diff);
+                              d.setHours(10, 0, 0, 0);
+                              setCustomDateTime(formatDateTimeLocal(d));
+                            }}
+                            className="px-2 py-1.5 text-[11px] font-medium bg-white hover:bg-neutral-100 border border-neutral-200 rounded-lg text-neutral-700 transition cursor-pointer text-center"
+                          >
+                            Next Mon 10 AM
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Precise Date & Time Input with Interactive Calendar Trigger */}
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-neutral-200/60">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Pick Date:
+                          </label>
+                          <input
+                            type="date"
+                            min={new Date().toISOString().split("T")[0]}
+                            value={customDateTime ? customDateTime.split("T")[0] : ""}
+                            onChange={(e) => {
+                              const newDate = e.target.value;
+                              const currentTime = customDateTime ? customDateTime.split("T")[1] || "10:00" : "10:00";
+                              setCustomDateTime(`${newDate}T${currentTime}`);
+                            }}
+                            onClick={(e) => {
+                              try {
+                                (e.currentTarget as any).showPicker?.();
+                              } catch {}
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-400 cursor-pointer"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                            Pick Time:
+                          </label>
+                          <input
+                            type="time"
+                            value={customDateTime ? (customDateTime.split("T")[1] || "10:00").slice(0, 5) : "10:00"}
+                            onChange={(e) => {
+                              const currentDate = customDateTime ? customDateTime.split("T")[0] : new Date().toISOString().split("T")[0];
+                              setCustomDateTime(`${currentDate}T${e.target.value}`);
+                            }}
+                            onClick={(e) => {
+                              try {
+                                (e.currentTarget as any).showPicker?.();
+                              } catch {}
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-400 cursor-pointer"
+                          />
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -829,10 +973,28 @@ export function SDRModal({
                     type="button"
                     disabled={isSubmittingOutcome || (selectedOutcome === "custom" && !customDateTime)}
                     onClick={handleSaveAndDone}
-                    className="w-full h-11 bg-neutral-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 select-none"
+                    className={`w-full h-11 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 select-none ${
+                      selectedOutcome === "dnc"
+                        ? "bg-rose-700 hover:bg-rose-800"
+                        : selectedOutcome === "dead_number"
+                        ? "bg-neutral-800 hover:bg-neutral-900"
+                        : selectedOutcome === "converted"
+                        ? "bg-emerald-700 hover:bg-emerald-800"
+                        : "bg-neutral-900 hover:bg-black"
+                    }`}
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <span>{isSubmittingOutcome ? "Saving to Follow-Ups..." : "Done / Save Call"}</span>
+                    <span>
+                      {isSubmittingOutcome
+                        ? "Saving..."
+                        : selectedOutcome === "dnc"
+                        ? "Done / Mark Do Not Call"
+                        : selectedOutcome === "dead_number"
+                        ? "Done / Mark Dead Number"
+                        : selectedOutcome === "converted"
+                        ? "Done / Mark Demo Booked"
+                        : "Done / Save Call"}
+                    </span>
                   </button>
                 </div>
 

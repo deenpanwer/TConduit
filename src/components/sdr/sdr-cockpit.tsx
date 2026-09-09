@@ -227,7 +227,12 @@ export function SDRCockpit() {
         setPoolLeads((prev) => {
           const existingIds = new Set(prev.map((p) => p.id));
           const additions = newlyClaimed.filter((n) => !existingIds.has(n.id));
-          const updated = [...prev, ...additions];
+          const updated = [...prev, ...additions].sort((a, b) => {
+            const aMob = a.phone_line_type === "mobile" ? 0 : 1;
+            const bMob = b.phone_line_type === "mobile" ? 0 : 1;
+            if (aMob !== bMob) return aMob - bMob;
+            return (a.id || 0) - (b.id || 0);
+          });
           setStatusNotice(`Added ${additions.length} more leads! (Total: ${updated.length})`);
           setTimeout(() => setStatusNotice(null), 3500);
           return updated;
